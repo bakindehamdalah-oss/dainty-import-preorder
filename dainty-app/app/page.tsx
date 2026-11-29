@@ -2865,13 +2865,6 @@ decoding="async"
               </a>
             )}
 
-            <div className="rounded-xl border border-stone-200 bg-stone-50 p-3 text-[11px] text-stone-600 space-y-1.5 text-left">
-              <div className="font-bold text-stone-900 text-xs">China Sourcing & Preorder Terms</div>
-              <div><strong className="text-stone-800">Initial Payment:</strong> The initial payment covers the buying price of the item. Your order will be shipped once the purchase payment has been completed.</div>
-              <div><strong className="text-stone-800">Shipping Estimate:</strong> Estimated shipping fee is shown, but the exact shipping cost will be given when the shipment arrives in Nigeria.</div>
-              <div><strong className="text-stone-800">Shipping Payment:</strong> Shipping fee is confirmed and paid separately when your goods arrive in Nigeria. Shipping fee has to be paid for us to be able to clear it from our shipping company.</div>
-              <div><strong className="text-stone-800">Payment Window:</strong> Confirmed shipping fees must be settled within 7 days of notification to allow clearance.</div>
-            </div>
           </div>
         )}
       </aside>
