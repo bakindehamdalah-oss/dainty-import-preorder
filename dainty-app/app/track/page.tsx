@@ -161,7 +161,7 @@ export default function TrackOrderPage() {
     { id: 'ready_for_delivery', label: 'Cleared & ready for delivery', date: order?.ready_at, icon: Truck },
     { id: 'delivered', label: 'Delivered', date: order?.delivered_at, icon: CheckCircle2 },
   ];
-  const currentStep = status === 'delayed' ? 3 : statusOrder.indexOf(status);
+  const currentStep = status === 'delayed' ? 3 : (status === 'awaiting_confirmation' ? 0 : statusOrder.indexOf(status));
   const maskedPhone = order?.customer_phone
     ? `${order.customer_phone.slice(0, 3)}••••${order.customer_phone.slice(-2)}`
     : 'Not provided';
@@ -210,13 +210,24 @@ export default function TrackOrderPage() {
         {errorMsg && !loading && <section className="rounded-2xl border border-red-200 bg-red-50 p-6 text-center"><AlertCircle className="mx-auto mb-2 h-7 w-7 text-red-600" /><p className="text-sm font-semibold text-red-800">{errorMsg}</p></section>}
 
         {order && !loading && <div className="space-y-5">
+          {status === 'awaiting_confirmation' && (
+            <section className="rounded-2xl border border-amber-300 bg-amber-50 p-4">
+              <div className="flex items-center gap-2 font-bold text-amber-900">
+                <Clock className="h-5 w-5 text-[#fa9d26]" />
+                Payment Submitted • Verifying Transfer
+              </div>
+              <p className="mt-1 text-xs text-amber-800">
+                We received your payment notice and are verifying the bank transfer with Moniepoint. Once confirmed, China procurement will begin immediately!
+              </p>
+            </section>
+          )}
           {cancelled && <section className="rounded-2xl border border-red-300 bg-red-50 p-4"><div className="flex items-center gap-2 font-bold text-red-800"><XCircle className="h-5 w-5" />Order cancelled</div><p className="mt-1 text-xs text-red-700">Tracking ID #{order.id} has been cancelled.</p></section>}
           {delayed && !cancelled && <section className="rounded-2xl border border-amber-300 bg-amber-50 p-4"><div className="flex items-center gap-2 font-extrabold text-amber-900"><AlertTriangle className="h-5 w-5 text-amber-600" />Shipment delayed</div><p className="mt-2 text-sm text-amber-900">{order.delay_reason || 'This shipment is delayed. We are following up and will share an update when available.'}</p>{order.revised_arrival_date && <p className="mt-2 text-xs font-bold text-amber-900">Revised estimated arrival: {order.revised_arrival_date}</p>}</section>}
 
           <section className="space-y-5 rounded-2xl border border-stone-200 bg-white p-5 shadow-sm sm:p-6">
             <div className="flex flex-col justify-between gap-2 border-b border-stone-100 pb-4 sm:flex-row sm:items-center">
               <div><p className="text-[10px] font-bold uppercase tracking-wide text-stone-400">Customer Tracking ID</p><h1 className="font-mono text-xl font-extrabold">#{order.id}</h1><p className="text-xs text-stone-500">Order placed {order.created_at ? new Date(order.created_at).toLocaleDateString() : 'recently'}</p></div>
-              <span className={`w-fit rounded-full px-3 py-1 text-xs font-bold ${cancelled ? 'bg-red-100 text-red-800' : delayed ? 'bg-amber-100 text-amber-900' : status === 'waiting_for_clearance' ? 'bg-amber-100 text-amber-900 border border-amber-300' : status === 'delivered' ? 'bg-stone-900 text-white' : 'bg-amber-100 text-amber-900'}`}>{cancelled ? 'Cancelled' : delayed ? 'Delayed in transit' : status === 'waiting_for_clearance' ? 'Waiting for clearance' : status === 'ready_for_delivery' ? 'Ready for delivery' : status === 'pending' ? 'Pending payment' : status.replaceAll('_', ' ')}</span>
+              <span className={`w-fit rounded-full px-3 py-1 text-xs font-bold ${cancelled ? 'bg-red-100 text-red-800' : delayed ? 'bg-amber-100 text-amber-900' : status === 'waiting_for_clearance' ? 'bg-amber-100 text-amber-900 border border-amber-300' : status === 'delivered' ? 'bg-stone-900 text-white' : 'bg-amber-100 text-amber-900'}`}>{cancelled ? 'Cancelled' : delayed ? 'Delayed in transit' : status === 'waiting_for_clearance' ? 'Waiting for clearance' : status === 'ready_for_delivery' ? 'Ready for delivery' : status === 'awaiting_confirmation' ? 'Payment Submitted (Verifying)' : status === 'pending' ? 'Pending payment' : status.replaceAll('_', ' ')}</span>
             </div>
 
             {!cancelled && <div className="rounded-xl border border-amber-200 bg-amber-50 p-4">

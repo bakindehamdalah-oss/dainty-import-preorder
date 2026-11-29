@@ -3386,6 +3386,7 @@ export default function AdminPage() {
               <div className="flex items-center gap-1.5 overflow-x-auto pb-1 scrollbar-none text-xs">
                 {[
                   { id: 'all', label: 'All Orders', count: preorders.length, icon: '' },
+                  { id: 'awaiting_confirmation', label: 'Payment Made (Confirm)', count: preorders.filter(p => p.status === 'awaiting_confirmation').length, icon: '💳' },
                   { id: 'pending', label: 'Pending Payment', count: preorders.filter(p => !p.status || p.status === 'pending').length, icon: '' },
                   { id: 'paid', label: 'Paid', count: preorders.filter(p => p.status === 'paid').length, icon: '' },
                   { id: 'ordered', label: 'Ordered (China)', count: preorders.filter(p => p.status === 'ordered').length, icon: '' },
@@ -3512,6 +3513,7 @@ export default function AdminPage() {
 
                       // Status visual config
                       const statusStyles: Record<string, { label: string; bg: string; text: string; border: string; icon: string }> = {
+                        awaiting_confirmation: { label: 'Payment Made (Confirm Now)', bg: 'bg-yellow-100', text: 'text-yellow-900', border: 'border-yellow-400', icon: '💳' },
                         pending: { label: 'Pending Payment', bg: 'bg-amber-50', text: 'text-amber-800', border: 'border-amber-200', icon: '' },
                         paid: { label: 'Paid', bg: 'bg-emerald-50', text: 'text-emerald-800', border: 'border-emerald-200', icon: '' },
                         ordered: { label: 'Ordered from China', bg: 'bg-blue-50', text: 'text-blue-800', border: 'border-blue-200', icon: '' },

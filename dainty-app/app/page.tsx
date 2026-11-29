@@ -5,6 +5,7 @@ import Link from 'next/link';
 import React, { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { supabase } from '../lib/supabase';
 import { getShippingBatch } from '../lib/shippingBatches';
+import CheckoutPaymentModal, { CustomerInfo } from './components/CheckoutPaymentModal';
 import {
   PackagePlus,
   AlertCircle,
@@ -1323,6 +1324,7 @@ export default function StorefrontPage() {
   // Custom item sourcing request modal state
   const [isRequestModalOpen, setIsRequestModalOpen] = useState(false);
   const [isHowItWorksOpen, setIsHowItWorksOpen] = useState(false);
+  const [isCheckoutModalOpen, setIsCheckoutModalOpen] = useState(false);
   const [requestItemName, setRequestItemName] = useState('');
   const [requestOrderType, setRequestOrderType] = useState<'retail' | 'wholesale'>('wholesale');
   const [requestQuantity, setRequestQuantity] = useState('');
@@ -1847,10 +1849,10 @@ export default function StorefrontPage() {
 
   // Sync active preorder to Supabase preorders table and localStorage for short catalog link
     // Save order to Supabase ONLY when customer explicitly clicks Checkout
-  async function saveCheckoutOrderToSupabase(orderId: string) {
+  async function saveCheckoutOrderToSupabase(orderId: string, customer?: CustomerInfo) {
     if (!orderId || cart.length === 0) return;
 
-    const orderRecord = {
+    const orderRecord: Record<string, any> = {
       id: orderId,
       items: cart.map((i) => ({
         productId: i.product.id,
@@ -1873,6 +1875,10 @@ export default function StorefrontPage() {
       status: 'unpaid',
       created_at: new Date().toISOString(),
     };
+
+    if (customer?.name) orderRecord.customer_name = customer.name;
+    if (customer?.phone) orderRecord.customer_phone = customer.phone;
+    if (customer?.location || customer?.address) orderRecord.customer_address = customer.location || customer.address;
 
     try {
       localStorage.setItem(`dainty_order_${orderId}`, JSON.stringify(orderRecord));
@@ -1969,13 +1975,16 @@ export default function StorefrontPage() {
     }
   }
 
-  function buildWhatsAppLink() {
+  function buildWhatsAppLink(customer?: CustomerInfo) {
     const cleanPhone = getCleanWhatsAppPhone(settings?.whatsapp_number);
     const shareableLink = buildShareableCartUrl();
 
     const lines: string[] = [
       `*Dainty Preorder*`,
       activeOrderId ? `*Order Ref:* #${activeOrderId}` : '',
+      customer?.name ? `*Customer Name:* ${customer.name}` : '',
+      customer?.phone ? `*Phone:* ${customer.phone}` : '',
+      customer?.location ? `*Delivery Location:* ${customer.location}` : '',
       '',
       `*Total Items Ordered:* ${cart.length} item${cart.length === 1 ? '' : 's'}`,
       `*Total Pieces:* ${totalCartCount} pcs`,
@@ -2848,21 +2857,34 @@ decoding="async"
               <div className="mt-1 rounded-xl border border-red-200 bg-red-50 px-3 py-3 text-center text-xs font-semibold text-red-700">
                 Can&apos;t be shipped by {shippingMethod}. Remove the unavailable item or choose another available shipping method.
               </div>
+            ) : (mode === 'wholesale' && wholesaleMoqWarnings.length > 0) ? (
+              <div className="space-y-2 mt-1">
+                <div className="rounded-xl border border-amber-300 bg-amber-50 px-3 py-2.5 text-xs text-amber-900 leading-snug">
+                  <strong>Wholesale MOQ required:</strong> You must select up to the minimum order quantity for each wholesale item or category to checkout.
+                </div>
+                <button
+                  type="button"
+                  disabled
+                  className="flex w-full items-center justify-center gap-2 rounded-xl bg-stone-200 py-3 text-sm font-bold text-stone-400 cursor-not-allowed shadow-none"
+                  title="Wholesale minimum order quantity not reached"
+                >
+                  <MessageCircle className="h-4 w-4 text-stone-400" />
+                  Checkout (MOQ Not Met)
+                </button>
+              </div>
             ) : (
-              <a
-                href={buildWhatsAppLink()}
-                target="_blank"
-                rel="noopener noreferrer"
-                onClick={async () => {
+              <button
+                type="button"
+                onClick={() => {
                   const ordId = activeOrderId || ('ORD-' + Math.floor(100000 + Math.random() * 900000));
                   if (!activeOrderId) setActiveOrderId(ordId);
-                  await saveCheckoutOrderToSupabase(ordId);
+                  setIsCheckoutModalOpen(true);
                 }}
                 className="flex w-full items-center justify-center gap-2 rounded-xl bg-[#25D366] hover:bg-[#20ba59] py-3 text-sm font-bold text-white shadow-md transition active:scale-98"
               >
                 <MessageCircle className="h-4 w-4" />
                 Checkout
-              </a>
+              </button>
             )}
 
           </div>
@@ -3282,6 +3304,33 @@ decoding="async"
           </button>
         </div>
       </nav>
+
+      {/* Checkout and Payment Modal */}
+      <CheckoutPaymentModal
+        isOpen={isCheckoutModalOpen}
+        onClose={() => setIsCheckoutModalOpen(false)}
+        orderId={activeOrderId || 'ORD-NEW'}
+        amount={subtotal}
+        totalPieces={totalCartCount}
+        shippingMethod={shippingMethod}
+        shippingTimeline={shippingTimeline}
+        whatsappNumber={settings?.whatsapp_number}
+        onSaveOrderInfo={async (cust: CustomerInfo) => {
+          const ordId = activeOrderId || ('ORD-' + Math.floor(100000 + Math.random() * 900000));
+          if (!activeOrderId) setActiveOrderId(ordId);
+          await saveCheckoutOrderToSupabase(ordId, cust);
+        }}
+        onPaymentSubmitted={async (ordId: string) => {
+          setCart([]);
+          setIsCartOpen(false);
+        }}
+        onSendWhatsApp={(cust: CustomerInfo) => {
+          const ordId = activeOrderId || ('ORD-' + Math.floor(100000 + Math.random() * 900000));
+          if (!activeOrderId) setActiveOrderId(ordId);
+          window.open(buildWhatsAppLink(cust), '_blank');
+          setIsCheckoutModalOpen(false);
+        }}
+      />
 
     </div>
   );

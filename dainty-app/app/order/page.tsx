@@ -3,10 +3,12 @@
 import React, { useEffect, useState, useMemo } from 'react';
 import Link from 'next/link';
 import { supabase } from '../../lib/supabase';
+import CheckoutPaymentModal, { CustomerInfo } from '../components/CheckoutPaymentModal';
 import {
   ArrowLeft,
   Check,
   Clock,
+  CreditCard,
   Maximize2,
   MessageCircle,
   Minus,
@@ -47,6 +49,8 @@ export type PreorderRecord = {
   admin_notes?: string;
   customer_name?: string;
   customer_phone?: string;
+  customer_address?: string;
+  customer_city?: string;
   created_at?: string;
   status?: string;
   payment_date?: string;
@@ -94,6 +98,20 @@ export default function OrderCatalogPage() {
   }, [orderId]);
 
   // Admin edit mode
+  const [isPaymentModalOpen, setIsPaymentModalOpen] = useState(false);
+  const [storeWhatsappNumber, setStoreWhatsappNumber] = useState<string | null>(null);
+
+  useEffect(() => {
+    supabase
+      .from('store_settings')
+      .select('whatsapp_number')
+      .eq('id', 1)
+      .maybeSingle()
+      .then(({ data }) => {
+        if (data?.whatsapp_number) setStoreWhatsappNumber(data.whatsapp_number);
+      });
+  }, []);
+
   const [isAdminUnlocked, setIsAdminUnlocked] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [saveSuccess, setSaveSuccess] = useState(false);
@@ -298,10 +316,14 @@ export default function OrderCatalogPage() {
   function buildOrderWhatsAppUrl() {
     if (!order) return '#';
     const currentUrl = typeof window !== 'undefined' ? window.location.href : '';
+    const cleanStorePhone = (storeWhatsappNumber || '').replace(/[^0-9]/g, '');
 
     const lines: string[] = [
       `*Dainty Preorder*`,
       `*Order ID:* #${order.id}`,
+      order.customer_name ? `*Customer Name:* ${order.customer_name}` : '',
+      order.customer_phone ? `*Phone:* ${order.customer_phone}` : '',
+      order.customer_address ? `*Delivery Location:* ${order.customer_address}` : '',
       '',
       `*Total Items Ordered:* ${activeItems.length} item${activeItems.length === 1 ? '' : 's'}`,
       `*Total Pieces:* ${totalPieces} pcs`,
@@ -311,9 +333,10 @@ export default function OrderCatalogPage() {
       '',
       `*View Order:*`,
       currentUrl,
-    ];
+    ].filter(Boolean);
 
-    return `https://wa.me/?text=${encodeURIComponent(lines.join('\n'))}`;
+    const encoded = encodeURIComponent(lines.join('\n'));
+    return cleanStorePhone ? `https://wa.me/${cleanStorePhone}?text=${encoded}` : `https://wa.me/?text=${encoded}`;
   }
 
   return (
@@ -467,6 +490,35 @@ export default function OrderCatalogPage() {
                   )}
                 </div>
               </div>
+
+              {/* Payment Action Banner for Unpaid Orders */}
+              {!isPaid && (
+                <div className="mt-4 rounded-xl border border-amber-300 bg-amber-50/90 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-2xs">
+                  <div>
+                    <div className="flex items-center gap-2">
+                      <CreditCard className="h-4 w-4 text-[#fa9d26]" />
+                      <span className="text-xs font-bold text-stone-900">
+                        {order?.status === 'awaiting_confirmation'
+                          ? 'Payment Submitted • Verifying Transfer'
+                          : 'Payment Required to Process Order'}
+                      </span>
+                    </div>
+                    <p className="mt-1 text-[11px] text-stone-600">
+                      {order?.status === 'awaiting_confirmation'
+                        ? 'We received your payment submission and are verifying your bank transfer. Once confirmed, China procurement begins immediately!'
+                        : 'Make payment for the initial product buying price via direct bank transfer to start procurement.'}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setIsPaymentModalOpen(true)}
+                    className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#fa9d26] hover:bg-[#e68c1d] px-4 py-2.5 text-xs font-bold text-white shadow-sm transition active:scale-95 shrink-0"
+                  >
+                    <CreditCard className="h-4 w-4" />
+                    <span>{order?.status === 'awaiting_confirmation' ? 'View Payment Details' : 'Make Payment'}</span>
+                  </button>
+                </div>
+              )}
 
               {/* Real-time Tracking Notice when Payment is Confirmed */}
               {isPaid && (
@@ -733,6 +785,16 @@ export default function OrderCatalogPage() {
 
             {/* Bottom Actions */}
             <div className="flex flex-col sm:flex-row gap-3 pt-2">
+              {!isPaid && (
+                <button
+                  type="button"
+                  onClick={() => setIsPaymentModalOpen(true)}
+                  className="flex flex-1 items-center justify-center gap-2 rounded-xl bg-[#fa9d26] hover:bg-[#e68c1d] py-3.5 text-xs font-bold text-white shadow-sm transition active:scale-98"
+                >
+                  <CreditCard className="h-4 w-4" />
+                  <span>Make Payment</span>
+                </button>
+              )}
               {isPaid && (
                 <Link
                   href={`/track?id=${order?.id}`}
@@ -762,6 +824,55 @@ export default function OrderCatalogPage() {
           </div>
         )}
       </main>
+
+      {/* Payment Information Modal */}
+      {order && (
+        <CheckoutPaymentModal
+          isOpen={isPaymentModalOpen}
+          onClose={() => setIsPaymentModalOpen(false)}
+          orderId={order.id}
+          amount={totalProductCost}
+          totalPieces={totalPieces}
+          shippingMethod={activeShippingMethod}
+          shippingTimeline={order.shipping_timeline}
+          initialStep={order.customer_name && order.customer_phone ? 'bank' : 'info'}
+          initialCustomer={{
+            name: order.customer_name || '',
+            phone: order.customer_phone || '',
+            location: order.customer_address || '',
+          }}
+          whatsappNumber={storeWhatsappNumber}
+          onSaveOrderInfo={async (cust: CustomerInfo) => {
+            try {
+              await supabase.from('preorders').update({
+                customer_name: cust.name,
+                customer_phone: cust.phone,
+                customer_address: cust.location || cust.address,
+              }).eq('id', order.id);
+
+              setOrder((prev) =>
+                prev
+                  ? {
+                      ...prev,
+                      customer_name: cust.name,
+                      customer_phone: cust.phone,
+                      customer_address: cust.location || cust.address,
+                    }
+                  : null
+              );
+            } catch (e) {
+              console.warn('Could not update customer info:', e);
+            }
+          }}
+          onPaymentSubmitted={async () => {
+            setOrder((prev) => (prev ? { ...prev, status: 'awaiting_confirmation' } : null));
+          }}
+          onSendWhatsApp={() => {
+            window.open(buildOrderWhatsAppUrl(), '_blank');
+            setIsPaymentModalOpen(false);
+          }}
+        />
+      )}
     </div>
   );
 }
