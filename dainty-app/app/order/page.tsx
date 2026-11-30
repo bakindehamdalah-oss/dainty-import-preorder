@@ -4,6 +4,7 @@ import React, { useEffect, useState, useMemo } from 'react';
 import Link from 'next/link';
 import { supabase } from '../../lib/supabase';
 import CheckoutPaymentModal, { CustomerInfo } from '../components/CheckoutPaymentModal';
+import { WhatsAppIcon } from '../components/WhatsAppIcon';
 import {
   ArrowLeft,
   Check,
@@ -398,7 +399,7 @@ export default function OrderCatalogPage() {
               className="inline-flex items-center gap-1 rounded-lg border border-emerald-300 bg-emerald-50 px-2.5 py-1 text-xs font-bold text-emerald-800 hover:bg-emerald-100 transition shadow-2xs"
               title="Message on WhatsApp"
             >
-              <MessageCircle className="h-3.5 w-3.5 text-emerald-600" />
+              <WhatsAppIcon className="h-3.5 w-3.5 text-emerald-600 fill-current" />
               <span>WhatsApp</span>
             </a>
             <button

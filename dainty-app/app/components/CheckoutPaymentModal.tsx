@@ -21,6 +21,7 @@ import {
 } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
 import { uploadAndSavePaymentReceipt } from '../../lib/receiptUpload';
+import { WhatsAppIcon } from './WhatsAppIcon';
 
 export type CustomerInfo = {
   name: string;
@@ -417,10 +418,10 @@ export default function CheckoutPaymentModal({
                   type="button"
                   disabled={isSubmitting}
                   onClick={handleSendToWhatsApp}
-                  className="flex w-full items-center justify-center gap-2 rounded-xl bg-[#25D366] hover:bg-[#20ba59] py-3.5 text-xs sm:text-sm font-bold text-white shadow-md transition active:scale-98 disabled:opacity-50"
+                  className="flex w-full items-center justify-center gap-2.5 rounded-xl bg-[#25D366] hover:bg-[#20ba59] py-3.5 text-xs sm:text-sm font-bold text-white shadow-md transition active:scale-98 disabled:opacity-50"
                 >
-                  <MessageCircle className="h-4 w-4" />
-                  Send your order to WhatsApp
+                  <WhatsAppIcon className="h-4 w-4 fill-white shrink-0" />
+                  <span>Send your order to WhatsApp</span>
                 </button>
               </div>
 
@@ -629,9 +630,9 @@ export default function CheckoutPaymentModal({
                     href={receiptWhatsAppUrl}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="flex w-full items-center justify-center gap-2 rounded-xl border border-emerald-400 bg-emerald-600 hover:bg-emerald-700 py-3 px-3 text-xs font-bold text-white shadow-2xs transition active:scale-98"
+                    className="flex w-full items-center justify-center gap-2.5 rounded-xl border border-[#25D366]/40 bg-[#25D366] hover:bg-[#20ba59] py-3 px-3 text-xs font-bold text-white shadow-2xs transition active:scale-98"
                   >
-                    <MessageCircle className="h-4 w-4" />
+                    <WhatsAppIcon className="h-4 w-4 fill-white shrink-0" />
                     <span>Send Receipt on WhatsApp</span>
                   </a>
                 </div>

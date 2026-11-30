@@ -91,22 +91,15 @@ export async function uploadAndSavePaymentReceipt(
 
     const updatedNotes = existingNotes.replace(/<!--dainty_receipt:.*?-->/g, '').trim() + '\n' + receiptTag;
 
-    const payload: Record<string, any> = {
+    const payload = {
       status: 'awaiting_confirmation',
       admin_notes: updatedNotes,
     };
 
-    // Also attempt writing receipt_url column directly
-    payload.receipt_url = uploadedUrl;
-
     try {
       const { error: updateError } = await supabase.from('preorders').update(payload).eq('id', orderId);
       if (updateError) {
-        // Retry without receipt_url column in case schema doesn't have it
-        await supabase.from('preorders').update({
-          status: 'awaiting_confirmation',
-          admin_notes: updatedNotes,
-        }).eq('id', orderId);
+        console.warn('Supabase receipt update warning:', updateError);
       }
     } catch (err) {
       console.warn('Supabase receipt update notice:', err);

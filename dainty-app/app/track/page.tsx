@@ -6,6 +6,7 @@ import { supabase } from '../../lib/supabase';
 import { AlertCircle, AlertTriangle, Download, FileText, Upload, ArrowLeft, Calendar, CheckCircle2, Clock, ExternalLink, Grid, Home, Maximize2, MessageCircle, Package, PackagePlus, Plane, Search, Share2, Ship, ShoppingBag, Sparkles, Star, Truck, User, X, XCircle } from 'lucide-react';
 import ReviewModal from '../components/ReviewModal';
 import { uploadAndSavePaymentReceipt } from '../../lib/receiptUpload';
+import { WhatsAppIcon } from '../components/WhatsAppIcon';
 import { addPastItemToCart, getAllSavedReviews, getReviewKey, ProductReview } from '../../lib/reviews';
 
 type OrderItem = {
@@ -118,11 +119,32 @@ export default function TrackOrderPage() {
       if (error) throw error;
       if (data) {
         setOrder(data as Preorder);
-      } else {
-        setErrorMsg(`No preorder found with Tracking ID “${id}”. Please check the order number and try again.`);
+        return;
       }
+      // Check localStorage fallback
+      if (typeof window !== 'undefined') {
+        const stored = localStorage.getItem(`dainty_order_${id}`);
+        if (stored) {
+          try {
+            const parsed = JSON.parse(stored);
+            setOrder(parsed as Preorder);
+            return;
+          } catch (e) {}
+        }
+      }
+      setErrorMsg(`No preorder found with Tracking ID “${id}”. Please check the order number and try again.`);
     } catch (error) {
       console.error('Unable to load preorder tracking record:', error);
+      if (typeof window !== 'undefined') {
+        const stored = localStorage.getItem(`dainty_order_${id}`);
+        if (stored) {
+          try {
+            const parsed = JSON.parse(stored);
+            setOrder(parsed as Preorder);
+            return;
+          } catch (e) {}
+        }
+      }
       setErrorMsg('We could not load this order right now. Please check the tracking ID or try again shortly.');
     } finally {
       setLoading(false);
@@ -209,7 +231,7 @@ export default function TrackOrderPage() {
               className="inline-flex items-center gap-1 rounded-lg border border-emerald-300 bg-emerald-50 px-2.5 py-1 text-xs font-bold text-emerald-800 hover:bg-emerald-100 transition shadow-2xs"
               title="Chat on WhatsApp"
             >
-              <MessageCircle className="h-3.5 w-3.5 text-emerald-600" />
+              <WhatsAppIcon className="h-3.5 w-3.5 text-emerald-600 fill-current" />
               <span>WhatsApp</span>
             </a>
             {order && (
@@ -300,7 +322,7 @@ export default function TrackOrderPage() {
                     rel="noopener noreferrer"
                     className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 px-3 py-2 text-xs font-bold text-white shadow-2xs transition active:scale-95"
                   >
-                    <MessageCircle className="h-3.5 w-3.5" />
+                    <WhatsAppIcon className="h-3.5 w-3.5 fill-white shrink-0" />
                     <span>Send on WhatsApp</span>
                   </a>
                 </div>
@@ -337,7 +359,7 @@ export default function TrackOrderPage() {
                   rel="noopener noreferrer"
                   className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 px-3 py-2 text-xs font-bold text-white shadow-2xs"
                 >
-                  <MessageCircle className="h-3.5 w-3.5" />
+                  <WhatsAppIcon className="h-3.5 w-3.5 fill-white shrink-0" />
                   <span>Send on WhatsApp</span>
                 </a>
               </div>
@@ -409,7 +431,7 @@ export default function TrackOrderPage() {
                         rel="noopener noreferrer"
                         className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2.5 text-xs font-bold text-white hover:bg-emerald-700 transition shadow-xs active:scale-95"
                       >
-                        <MessageCircle className="h-4 w-4" />
+                        <WhatsAppIcon className="h-4 w-4 fill-white shrink-0" />
                         <span>Pay Shipping Fee on WhatsApp</span>
                       </a>
                     </div>

@@ -21,7 +21,7 @@ export const viewport: Viewport = {
 export const metadata: Metadata = {
   metadataBase: new URL(
     process.env.NEXT_PUBLIC_SITE_URL ||
-    (process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : "https://dainty-import-preorder.vercel.app")
+    (process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : "https://preorder.daintyimport.com.ng")
   ),
   title: "Dainty Import | China Preorders & Sourcing",
   description:
@@ -35,13 +35,29 @@ export const metadata: Metadata = {
     siteName: "Dainty Import",
     type: "website",
     locale: "en_NG",
+    images: [
+      {
+        url: "/opengraph-image.png",
+        width: 1200,
+        height: 630,
+        alt: "Dainty Import",
+      },
+    ],
+  },
+  twitter: {
+    card: "summary_large_image",
+    title: "Dainty Import | China Preorders",
+    description:
+      "Shop curated products from Chinese suppliers with clear air and sea shipping estimates.",
+    images: ["/opengraph-image.png"],
   },
   icons: {
     icon: [
       { url: "/favicon.ico" },
-      { url: "/icon.png", type: "image/png" }
+      { url: "/icon.png", type: "image/png" },
     ],
     apple: "/icon.png",
+    shortcut: "/favicon.ico",
   },
 };
 

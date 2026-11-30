@@ -4,6 +4,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { supabase } from '../../lib/supabase';
+import { WhatsAppIcon } from '../components/WhatsAppIcon';
 import {
   AlertCircle,
   ArrowLeft,
@@ -541,7 +542,7 @@ export default function MePage() {
             className="inline-flex items-center gap-1 rounded-full border border-emerald-300 bg-emerald-50 px-2.5 py-1 text-xs font-bold text-emerald-800 hover:bg-emerald-100 transition shadow-2xs"
             title="Chat on WhatsApp"
           >
-            <MessageCircle className="h-3.5 w-3.5 text-emerald-600" />
+            <WhatsAppIcon className="h-3.5 w-3.5 text-emerald-600 fill-current" />
             <span className="hidden sm:inline">WhatsApp</span>
           </a>
         </div>

@@ -571,11 +571,14 @@ export default function AdminPage() {
     if (!confirm(`Move Order #${orderId} to next batch: "${nextBatch}"?`)) {
       return;
     }
+    const existingOrder = preorders.find((o) => o.id === orderId);
+    const existingNotes = (existingOrder?.admin_notes || '').replace(/<!--dainty_batch:.*?-->/g, '').trim();
+    const updatedNotes = (existingNotes + '\n<!--dainty_batch:' + nextBatch + '-->').trim();
     setPreorders((prev) =>
-      prev.map((o) => (o.id === orderId ? { ...o, shipping_batch: nextBatch } : o))
+      prev.map((o) => (o.id === orderId ? { ...o, shipping_batch: nextBatch, admin_notes: updatedNotes } : o))
     );
     try {
-      await supabase.from('preorders').update({ shipping_batch: nextBatch }).eq('id', orderId);
+      await supabase.from('preorders').update({ admin_notes: updatedNotes }).eq('id', orderId);
       setStatusMsg(`Order #${orderId} moved to ${nextBatch}.`);
     } catch (err: any) {
       console.warn('Update batch error:', err);
@@ -1914,7 +1917,7 @@ export default function AdminPage() {
       <div className="flex min-h-screen items-center justify-center bg-stone-100 p-4">
         <div className="w-full max-w-sm rounded-2xl border border-stone-200 bg-white p-6 shadow-sm">
           <div className="flex items-center gap-2 mb-4">
-            <img src="/logo.png" alt="Dainty Import" className="h-8 w-auto rounded object-contain border border-[#fa9d26]/30 p-0.5" />
+            <img src="/logo.png" alt="Dainty Import" className="h-9 w-auto object-contain" />
             <div>
               <h1 className="text-base font-bold text-stone-900 leading-tight">Dainty Import Admin</h1>
               <span className="text-[10px] font-semibold text-[#fa9d26] uppercase">China Sourcing Portal</span>
@@ -1975,7 +1978,7 @@ export default function AdminPage() {
       <header className="sticky top-0 z-30 border-b border-stone-200 bg-white/95 px-4 py-3 backdrop-blur-xs">
         <div className="mx-auto flex max-w-6xl items-center justify-between">
           <div className="flex items-center gap-2.5">
-            <img src="/logo.png" alt="Dainty Import" className="h-8 w-auto rounded object-contain border border-[#fa9d26]/30 p-0.5" />
+            <img src="/logo.png" alt="Dainty Import" className="h-9 w-auto object-contain" />
             <div>
               <h1 className="text-sm font-bold text-stone-900 leading-tight">Dainty Import Admin</h1>
               <span className="text-[10px] font-semibold text-[#fa9d26] uppercase tracking-wider">Dainty Sourcing Catalog Management</span>
