@@ -5,7 +5,7 @@ import { supabase } from '../../lib/supabase';
 import { compressImageFiles } from '../../lib/imageCompressor';
 import { getShippingBatch, getNextBatchName } from '../../lib/shippingBatches';
 import { Session } from '@supabase/supabase-js';
-import { Upload, Trash2, Plus, LogOut, Check, FolderPlus, RefreshCw, X, ShieldAlert, Sparkles, Layers, Image as ImageIcon, Ship, Plane, Tag, Box, Package, Info, Pencil, Save, Settings, Phone, Search, Sliders, Edit2, CheckSquare, ExternalLink, User, UserPlus, MapPin, Truck, CheckCircle2, Clock, CreditCard, MessageCircle, AlertCircle, ChevronRight, Eye , ArrowRight } from 'lucide-react';
+import { Upload, Trash2, Download, FileText, Plus, LogOut, Check, FolderPlus, RefreshCw, X, ShieldAlert, Sparkles, Layers, Image as ImageIcon, Ship, Plane, Tag, Box, Package, Info, Pencil, Save, Settings, Phone, Search, Sliders, Edit2, CheckSquare, ExternalLink, User, UserPlus, MapPin, Truck, CheckCircle2, Clock, CreditCard, MessageCircle, AlertCircle, ChevronRight, Eye , ArrowRight } from 'lucide-react';
 
 type Category = {
   id: string;
@@ -106,6 +106,7 @@ type PreorderAdminRecord = {
   shipping_timeline?: string;
   shipping_batch?: string | null;
   admin_notes?: string;
+  receipt_url?: string | null;
   created_at?: string;
   status?: string;
   payment_date?: string;
@@ -282,6 +283,7 @@ export default function AdminPage() {
   const [adminActiveSubTab, setAdminActiveSubTab] = useState<'pipeline' | 'customers'>('pipeline');
   const [orderStatusFilter, setOrderStatusFilter] = useState<string>('all');
   const [orderCustomerFilter, setOrderCustomerFilter] = useState<string>('all');
+  const [zoomedReceipt, setZoomedReceipt] = useState<string | null>(null);
   const [orderBatchFilter, setOrderBatchFilter] = useState<string>('all');
   const [orderSearchQuery, setOrderSearchQuery] = useState<string>('');
 
@@ -3510,6 +3512,8 @@ export default function AdminPage() {
                       const pieces = po.total_pieces || (po.items?.length || 0);
                       const amount = Number(po.total_amount || 0);
                       const isAir = (po.shipping_method || 'air') === 'air';
+                      const receiptUrl = po.receipt_url || (po.admin_notes?.match(/<!--dainty_receipt:(.*?)-->/)?.[1] ?? null);
+                      const paymentFailed = po.admin_notes?.includes('<!--dainty_payment_failed:');
 
                       // Status visual config
                       const statusStyles: Record<string, { label: string; bg: string; text: string; border: string; icon: string }> = {
@@ -3567,6 +3571,48 @@ export default function AdminPage() {
                               Placed: {po.created_at ? new Date(po.created_at).toLocaleString() : 'Recent'}
                             </div>
                           </div>
+
+                          {/* Uploaded Receipt Card */}
+                          {receiptUrl && (
+                            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 rounded-xl bg-emerald-50 border border-emerald-200 p-3 text-xs shadow-2xs">
+                              <div className="flex items-center gap-2">
+                                <FileText className="h-4 w-4 text-emerald-600 shrink-0" />
+                                <div>
+                                  <span className="font-bold text-emerald-950 block">Payment Receipt Attached</span>
+                                  <span className="text-[11px] text-emerald-800">Customer uploaded proof of bank transfer</span>
+                                </div>
+                              </div>
+                              <div className="flex items-center gap-1.5 self-end sm:self-center">
+                                <a
+                                  href={receiptUrl}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  download={`receipt-${po.id}`}
+                                  className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 px-3 py-1.5 text-xs font-bold text-white shadow-2xs transition active:scale-95"
+                                  title="Download receipt"
+                                >
+                                  <Download className="h-3.5 w-3.5" />
+                                  <span>Download Receipt</span>
+                                </a>
+                                <button
+                                  type="button"
+                                  onClick={() => setZoomedReceipt(receiptUrl)}
+                                  className="inline-flex items-center gap-1 rounded-lg border border-emerald-300 bg-white hover:bg-emerald-50 px-2.5 py-1.5 text-xs font-semibold text-emerald-900 shadow-2xs transition"
+                                  title="Preview receipt"
+                                >
+                                  <Eye className="h-3.5 w-3.5 text-emerald-600" />
+                                  <span>Preview</span>
+                                </button>
+                              </div>
+                            </div>
+                          )}
+
+                          {paymentFailed && status === 'pending' && (
+                            <div className="flex items-center gap-2 rounded-xl bg-red-50 border border-red-200 p-2.5 text-xs font-semibold text-red-800">
+                              <AlertCircle className="h-4 w-4 text-red-600 shrink-0" />
+                              <span>Payment was marked &ldquo;Payment not Confirmed&rdquo;. Order remains pending.</span>
+                            </div>
+                          )}
 
                           {/* Customer Information Section */}
                           <div className="rounded-xl border border-stone-200/70 bg-stone-50/70 p-3 space-y-2">
@@ -3825,16 +3871,35 @@ export default function AdminPage() {
                                 </button>
                               )}
 
-                              {/* One-click advance button */}
-                              {status === 'pending' && (
-                                <button
-                                  type="button"
-                                  onClick={() => handleUpdateOrderStatus(po.id, 'paid')}
-                                  className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-emerald-700 shadow-2xs transition"
-                                >
-                                  <CreditCard className="h-3.5 w-3.5" />
-                                  <span>Mark as Paid</span>
-                                </button>
+                              {/* Payment Confirmation Buttons */}
+                              {(status === 'awaiting_confirmation' || status === 'pending') && (
+                                <>
+                                  <button
+                                    type="button"
+                                    disabled={isUpdating}
+                                    onClick={() => handleUpdateOrderStatus(po.id, 'paid')}
+                                    className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-emerald-700 shadow-2xs transition active:scale-95 disabled:opacity-50"
+                                    title="Confirm customer bank payment and proceed"
+                                  >
+                                    <CheckCircle2 className="h-3.5 w-3.5" />
+                                    <span>Payment Confirmed</span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={isUpdating}
+                                    onClick={() => {
+                                      if (window.confirm(`Mark payment for #${po.id} as "Payment not Confirmed"?`)) {
+                                        const updatedNotes = (po.admin_notes || '').replace(/<!--dainty_payment_failed:.*?-->/g, '').trim() + '\n<!--dainty_payment_failed:Payment transfer could not be confirmed-->';
+                                        handleUpdateOrderStatus(po.id, 'pending', { admin_notes: updatedNotes });
+                                      }
+                                    }}
+                                    className="inline-flex items-center gap-1.5 rounded-lg border border-red-300 bg-red-50 px-3 py-1.5 text-xs font-bold text-red-700 hover:bg-red-100 shadow-2xs transition active:scale-95 disabled:opacity-50"
+                                    title="Mark payment as not confirmed"
+                                  >
+                                    <X className="h-3.5 w-3.5 text-red-600" />
+                                    <span>Payment not Confirmed</span>
+                                  </button>
+                                </>
                               )}
                               {status === 'paid' && (
                                 <button
@@ -4445,6 +4510,24 @@ export default function AdminPage() {
         )}
 
       </main>
+      {zoomedReceipt && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4"
+          onClick={() => setZoomedReceipt(null)}
+        >
+          <div className="relative max-h-[90vh] max-w-[90vw]" onClick={(e) => e.stopPropagation()}>
+            <img src={zoomedReceipt} alt="Receipt preview" className="max-h-[85vh] max-w-[90vw] rounded-xl object-contain bg-white shadow-2xl" />
+            <button
+              type="button"
+              onClick={() => setZoomedReceipt(null)}
+              className="absolute right-3 top-3 rounded-full bg-white p-2 text-stone-900 shadow-md hover:bg-stone-100 transition"
+              aria-label="Close receipt preview"
+            >
+              <X className="h-5 w-5" />
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

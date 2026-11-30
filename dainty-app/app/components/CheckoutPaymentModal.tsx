@@ -3,19 +3,24 @@
 import React, { useState } from 'react';
 import Link from 'next/link';
 import {
+  AlertCircle,
   Check,
   CheckCircle2,
   Copy,
   CreditCard,
+  ExternalLink,
+  FileText,
   MapPin,
   MessageCircle,
   Phone,
   ShieldCheck,
   Truck,
+  Upload,
   User,
   X,
 } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
+import { uploadAndSavePaymentReceipt } from '../../lib/receiptUpload';
 
 export type CustomerInfo = {
   name: string;
@@ -37,7 +42,7 @@ type CheckoutPaymentModalProps = {
   initialCustomer?: Partial<CustomerInfo>;
   whatsappNumber?: string | null;
   onSaveOrderInfo?: (customer: CustomerInfo) => Promise<void>;
-  onPaymentSubmitted?: (orderId: string) => Promise<void> | void;
+  onPaymentSubmitted?: (orderId: string, customer?: CustomerInfo, receiptUrl?: string | null) => Promise<void> | void;
   onSendWhatsApp?: (customer: CustomerInfo) => void;
 };
 
@@ -92,6 +97,12 @@ export default function CheckoutPaymentModal({
   const [copiedAcc, setCopiedAcc] = useState(false);
   const [copiedRef, setCopiedRef] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
+
+  // Receipt state
+  const [receiptUrl, setReceiptUrl] = useState<string | null>(null);
+  const [isUploadingReceipt, setIsUploadingReceipt] = useState(false);
+  const [receiptUploadSuccess, setReceiptUploadSuccess] = useState(false);
+  const [receiptError, setReceiptError] = useState<string | null>(null);
 
   if (!isOpen) return null;
 
@@ -181,6 +192,13 @@ export default function CheckoutPaymentModal({
       const trimmedPhone = phone.trim() || initialCustomer?.phone || '';
       const trimmedLoc = location.trim() || initialCustomer?.location || initialCustomer?.address || '';
 
+      const cust: CustomerInfo = {
+        name: trimmedName,
+        phone: trimmedPhone,
+        location: trimmedLoc,
+        address: trimmedLoc,
+      };
+
       const updateData = {
         status: 'awaiting_confirmation',
         customer_name: trimmedName,
@@ -208,13 +226,32 @@ export default function CheckoutPaymentModal({
       }
 
       if (onPaymentSubmitted) {
-        await onPaymentSubmitted(orderId);
+        await onPaymentSubmitted(orderId, cust, receiptUrl);
       }
     } catch (err) {
       console.warn('Payment submit notice:', err);
     } finally {
       setIsSubmitting(false);
       setStep('thankyou');
+    }
+  }
+
+  async function handleReceiptFileSelected(e: React.ChangeEvent<HTMLInputElement>) {
+    const files = e.target.files;
+    if (!files || files.length === 0) return;
+
+    const file = files[0];
+    setIsUploadingReceipt(true);
+    setReceiptError(null);
+
+    const res = await uploadAndSavePaymentReceipt(file, orderId);
+    setIsUploadingReceipt(false);
+
+    if (res.success && res.url) {
+      setReceiptUrl(res.url);
+      setReceiptUploadSuccess(true);
+    } else {
+      setReceiptError(res.error || 'Failed to upload receipt. Please send via WhatsApp.');
     }
   }
 
@@ -261,7 +298,7 @@ export default function CheckoutPaymentModal({
               <h2 className="text-sm sm:text-base font-bold text-stone-900">
                 {step === 'info' && 'Checkout & Customer Information'}
                 {step === 'bank' && 'Make Payment by Bank Transfer'}
-                {step === 'thankyou' && 'Order Submitted'}
+                {step === 'thankyou' && 'Order Submitted • Awaiting Confirmation'}
               </h2>
               <span className="text-[11px] font-mono font-bold text-stone-500">
                 Order Ref: #{orderId}
@@ -479,7 +516,7 @@ export default function CheckoutPaymentModal({
                   2. Use <strong>#{orderId}</strong> as your payment reference/narration.
                 </p>
                 <p>
-                  3. Click <strong>&ldquo;I&apos;ve Made Payment&rdquo;</strong> below once completed.
+                  3. Click <strong>&ldquo;I&apos;ve Made Payment&rdquo;</strong> below to submit your order for confirmation and tracking.
                 </p>
               </div>
 
@@ -505,14 +542,14 @@ export default function CheckoutPaymentModal({
             </div>
           )}
 
-          {/* STEP 3: THANK YOU & TRACKING */}
+          {/* STEP 3: THANK YOU, RECEIPT OPTIONS & TRACKING */}
           {step === 'thankyou' && (
-            <div className="py-4 text-center space-y-4">
+            <div className="py-2 text-center space-y-4">
               <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-full bg-emerald-100 text-emerald-600">
                 <CheckCircle2 className="h-8 w-8" />
               </div>
 
-              <div className="space-y-1.5">
+              <div className="space-y-1">
                 <h3 className="text-lg font-black text-stone-900">
                   Thank you for your order!
                 </h3>
@@ -521,7 +558,8 @@ export default function CheckoutPaymentModal({
                 </p>
               </div>
 
-              <div className="rounded-xl border border-stone-200 bg-stone-50 p-3.5 text-left text-xs space-y-1.5 max-w-sm mx-auto">
+              {/* Order summary mini-box */}
+              <div className="rounded-xl border border-stone-200 bg-stone-50 p-3 text-left text-xs space-y-1 max-w-sm mx-auto">
                 <div className="flex justify-between">
                   <span className="text-stone-500">Order Reference:</span>
                   <span className="font-mono font-bold text-stone-900">#{orderId}</span>
@@ -535,11 +573,71 @@ export default function CheckoutPaymentModal({
                   <span className="font-semibold text-stone-900">{location || 'Nigeria'}</span>
                 </div>
                 <div className="flex justify-between">
-                  <span className="text-stone-500">Product Amount:</span>
-                  <span className="font-black text-[#b86200]">₦{amount.toLocaleString()}</span>
+                  <span className="text-stone-500">Status:</span>
+                  <span className="font-bold text-amber-700">Awaiting Payment Confirmation</span>
                 </div>
               </div>
 
+              {/* PAYMENT RECEIPT SECTION (Two Options: WhatsApp & Upload) */}
+              <div className="rounded-2xl border-2 border-amber-300/80 bg-amber-50/70 p-4 text-left space-y-3 max-w-sm mx-auto shadow-xs">
+                <div className="flex items-center gap-1.5 text-xs font-bold text-amber-900">
+                  <FileText className="h-4 w-4 text-[#fa9d26]" />
+                  <span>Provide Payment Receipt (Choose either):</span>
+                </div>
+                <p className="text-[11px] text-amber-800 leading-snug">
+                  To speed up confirmation, share your transfer receipt using either option below:
+                </p>
+
+                {/* Option A: Upload Receipt */}
+                <div className="space-y-2">
+                  <label className="flex w-full items-center justify-center gap-2 rounded-xl border border-stone-300 bg-white hover:bg-stone-50 py-3 px-3 text-xs font-bold text-stone-800 shadow-2xs cursor-pointer transition active:scale-98">
+                    <Upload className="h-4 w-4 text-[#fa9d26]" />
+                    <span>
+                      {isUploadingReceipt
+                        ? 'Uploading receipt...'
+                        : receiptUploadSuccess
+                        ? 'Change Uploaded Receipt'
+                        : 'Upload Payment Receipt'}
+                    </span>
+                    <input
+                      type="file"
+                      accept="image/*,application/pdf"
+                      onChange={handleReceiptFileSelected}
+                      disabled={isUploadingReceipt}
+                      className="hidden"
+                    />
+                  </label>
+
+                  {receiptUploadSuccess && (
+                    <div className="rounded-lg bg-emerald-50 border border-emerald-200 p-2 text-center text-xs font-bold text-emerald-800 flex items-center justify-center gap-1.5">
+                      <CheckCircle2 className="h-4 w-4 text-emerald-600 shrink-0" />
+                      <span>Receipt uploaded successfully! Available on admin dashboard.</span>
+                    </div>
+                  )}
+
+                  {receiptError && (
+                    <div className="rounded-lg bg-red-50 border border-red-200 p-2 text-center text-xs text-red-700 font-semibold flex items-center justify-center gap-1.5">
+                      <AlertCircle className="h-4 w-4 text-red-600 shrink-0" />
+                      <span>{receiptError}</span>
+                    </div>
+                  )}
+                </div>
+
+                {/* Option B: Send to WhatsApp */}
+                <div>
+                  <a
+                    href={receiptWhatsAppUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="flex w-full items-center justify-center gap-2 rounded-xl border border-emerald-400 bg-emerald-600 hover:bg-emerald-700 py-3 px-3 text-xs font-bold text-white shadow-2xs transition active:scale-98"
+                  >
+                    <MessageCircle className="h-4 w-4" />
+                    <span>Send Receipt on WhatsApp</span>
+                  </a>
+                </div>
+              </div>
+
+              {/* Track Order Action Button */}
               <div className="pt-2 space-y-2.5 max-w-sm mx-auto">
                 <Link
                   href={`/track?id=${orderId}`}
@@ -548,16 +646,6 @@ export default function CheckoutPaymentModal({
                   <Truck className="h-4 w-4 text-[#fa9d26]" />
                   <span>Track Order</span>
                 </Link>
-
-                <a
-                  href={receiptWhatsAppUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="flex w-full items-center justify-center gap-2 rounded-xl border border-emerald-300 bg-emerald-50 hover:bg-emerald-100 py-3 text-xs sm:text-sm font-bold text-emerald-800 shadow-2xs transition active:scale-98"
-                >
-                  <MessageCircle className="h-4 w-4 text-emerald-600" />
-                  <span>Send Receipt on WhatsApp</span>
-                </a>
 
                 <button
                   type="button"

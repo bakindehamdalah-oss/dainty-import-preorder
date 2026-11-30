@@ -3,8 +3,9 @@
 import React, { FormEvent, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { supabase } from '../../lib/supabase';
-import { AlertCircle, AlertTriangle, ArrowLeft, Calendar, CheckCircle2, Clock, ExternalLink, Grid, Home, Maximize2, MessageCircle, Package, PackagePlus, Plane, Search, Share2, Ship, ShoppingBag, Sparkles, Star, Truck, User, X, XCircle } from 'lucide-react';
+import { AlertCircle, AlertTriangle, Download, FileText, Upload, ArrowLeft, Calendar, CheckCircle2, Clock, ExternalLink, Grid, Home, Maximize2, MessageCircle, Package, PackagePlus, Plane, Search, Share2, Ship, ShoppingBag, Sparkles, Star, Truck, User, X, XCircle } from 'lucide-react';
 import ReviewModal from '../components/ReviewModal';
+import { uploadAndSavePaymentReceipt } from '../../lib/receiptUpload';
 import { addPastItemToCart, getAllSavedReviews, getReviewKey, ProductReview } from '../../lib/reviews';
 
 type OrderItem = {
@@ -41,6 +42,8 @@ type Preorder = {
   is_delayed?: boolean;
   delay_reason?: string;
   revised_arrival_date?: string;
+  admin_notes?: string;
+  receipt_url?: string | null;
 };
 
 const statusOrder = ['pending', 'paid', 'ordered', 'shipped', 'waiting_for_clearance', 'ready_for_delivery', 'delivered'];
@@ -58,6 +61,8 @@ export default function TrackOrderPage() {
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [zoomedImage, setZoomedImage] = useState<string | null>(null);
   const [copiedLink, setCopiedLink] = useState(false);
+  const [isUploadingReceipt, setIsUploadingReceipt] = useState(false);
+  const [receiptUploadMsg, setReceiptUploadMsg] = useState<string | null>(null);
   const [activeReviewItem, setActiveReviewItem] = useState<{ orderId: string; item: OrderItem } | null>(null);
   const [savedReviews, setSavedReviews] = useState<Record<string, ProductReview>>({});
   const [reorderNotice, setReorderNotice] = useState<string | null>(null);
@@ -141,6 +146,27 @@ export default function TrackOrderPage() {
   const status = order?.status || 'pending';
   const delayed = Boolean(order?.is_delayed) || status === 'delayed';
   const cancelled = status === 'cancelled';
+  async function handleTrackingReceiptUpload(e: React.ChangeEvent<HTMLInputElement>) {
+    const files = e.target.files;
+    if (!files || files.length === 0 || !order) return;
+    const file = files[0];
+    setIsUploadingReceipt(true);
+    setReceiptUploadMsg(null);
+    try {
+      const res = await uploadAndSavePaymentReceipt(file, order.id);
+      if (res.success && res.url) {
+        setOrder((prev) => prev ? { ...prev, receipt_url: res.url, status: 'awaiting_confirmation' } : null);
+        setReceiptUploadMsg('Receipt uploaded successfully! Available to admin.');
+      } else {
+        setReceiptUploadMsg(res.error || 'Failed to upload receipt. Please send via WhatsApp.');
+      }
+    } catch (err: any) {
+      setReceiptUploadMsg(err?.message || 'Error uploading receipt.');
+    } finally {
+      setIsUploadingReceipt(false);
+    }
+  }
+
   const arrival = useMemo(() => {
     if (!order) return null;
     const from = order.shipped_at || order.china_ordered_at || order.payment_date || order.created_at;
@@ -161,6 +187,8 @@ export default function TrackOrderPage() {
     { id: 'ready_for_delivery', label: 'Cleared & ready for delivery', date: order?.ready_at, icon: Truck },
     { id: 'delivered', label: 'Delivered', date: order?.delivered_at, icon: CheckCircle2 },
   ];
+  const trackingReceiptUrl = order?.receipt_url || (order?.admin_notes?.match(/<!--dainty_receipt:(.*?)-->/)?.[1] ?? null);
+  const paymentFailed = order?.admin_notes?.includes('<!--dainty_payment_failed:');
   const currentStep = status === 'delayed' ? 3 : (status === 'awaiting_confirmation' ? 0 : statusOrder.indexOf(status));
   const maskedPhone = order?.customer_phone
     ? `${order.customer_phone.slice(0, 3)}••••${order.customer_phone.slice(-2)}`
@@ -211,14 +239,108 @@ export default function TrackOrderPage() {
 
         {order && !loading && <div className="space-y-5">
           {status === 'awaiting_confirmation' && (
-            <section className="rounded-2xl border border-amber-300 bg-amber-50 p-4">
-              <div className="flex items-center gap-2 font-bold text-amber-900">
-                <Clock className="h-5 w-5 text-[#fa9d26]" />
-                Payment Submitted • Verifying Transfer
+            <section className="rounded-2xl border-2 border-amber-300 bg-gradient-to-br from-amber-50 to-orange-50/40 p-4 sm:p-5 shadow-xs space-y-3">
+              <div className="flex items-center gap-2 font-black text-amber-950 text-sm sm:text-base">
+                <Clock className="h-5 w-5 text-[#fa9d26] shrink-0" />
+                <span>Awaiting Payment Confirmation</span>
               </div>
-              <p className="mt-1 text-xs text-amber-800">
-                We received your payment notice and are verifying the bank transfer with Moniepoint. Once confirmed, China procurement will begin immediately!
+              <p className="text-xs sm:text-sm text-amber-900 leading-relaxed">
+                Your order is currently <strong>awaiting payment confirmation till it is confirmed by the admin</strong>. Once verified, China procurement will commence immediately.
               </p>
+
+              {/* Receipt Options on Tracking Page */}
+              <div className="pt-2 border-t border-amber-200/80 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div>
+                  <span className="text-[11px] font-bold text-amber-900 block">
+                    {trackingReceiptUrl ? 'Payment Receipt Attached' : 'Provide Payment Receipt:'}
+                  </span>
+                  <span className="text-[11px] text-amber-800">
+                    {trackingReceiptUrl
+                      ? 'Your receipt has been submitted and is accessible on the admin dashboard.'
+                      : 'Upload your bank transfer receipt or send it directly on WhatsApp to speed up confirmation.'}
+                  </span>
+                  {receiptUploadMsg && (
+                    <span className="text-[11px] font-bold text-emerald-800 block mt-1">
+                      {receiptUploadMsg}
+                    </span>
+                  )}
+                </div>
+
+                <div className="flex items-center gap-2 flex-wrap self-end sm:self-center">
+                  <label className="inline-flex items-center gap-1.5 rounded-xl border border-stone-300 bg-white hover:bg-stone-50 px-3 py-2 text-xs font-bold text-stone-800 shadow-2xs cursor-pointer transition active:scale-95">
+                    <Upload className="h-3.5 w-3.5 text-[#fa9d26]" />
+                    <span>{isUploadingReceipt ? 'Uploading...' : trackingReceiptUrl ? 'Change Receipt' : 'Upload Payment Receipt'}</span>
+                    <input
+                      type="file"
+                      accept="image/*,application/pdf"
+                      onChange={handleTrackingReceiptUpload}
+                      disabled={isUploadingReceipt}
+                      className="hidden"
+                    />
+                  </label>
+
+                  {trackingReceiptUrl && (
+                    <a
+                      href={trackingReceiptUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      download={`receipt-${order.id}`}
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-300 bg-emerald-50 px-3 py-2 text-xs font-bold text-emerald-800 hover:bg-emerald-100 transition shadow-2xs"
+                    >
+                      <Download className="h-3.5 w-3.5 text-emerald-600" />
+                      <span>Download Receipt</span>
+                    </a>
+                  )}
+
+                  <a
+                    href={`https://wa.me/?text=${encodeURIComponent(
+                      `Hello Dainty Import, here is my payment receipt for Order #${order.id} (${order.customer_name || 'Customer'}):`
+                    )}`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 px-3 py-2 text-xs font-bold text-white shadow-2xs transition active:scale-95"
+                  >
+                    <MessageCircle className="h-3.5 w-3.5" />
+                    <span>Send on WhatsApp</span>
+                  </a>
+                </div>
+              </div>
+            </section>
+          )}
+
+          {paymentFailed && status === 'pending' && (
+            <section className="rounded-2xl border-2 border-red-300 bg-red-50 p-4 sm:p-5 shadow-xs space-y-3">
+              <div className="flex items-center gap-2 font-bold text-red-900 text-sm sm:text-base">
+                <AlertCircle className="h-5 w-5 text-red-600 shrink-0" />
+                <span>Payment Not Confirmed</span>
+              </div>
+              <p className="text-xs text-red-800 leading-relaxed">
+                Your payment could not be verified by our admin. Please re-upload your payment receipt below or contact us on WhatsApp so we can confirm your transfer manually.
+              </p>
+              <div className="pt-1 flex items-center gap-2 flex-wrap">
+                <label className="inline-flex items-center gap-1.5 rounded-xl border border-red-300 bg-white hover:bg-red-50 px-3 py-2 text-xs font-bold text-red-800 shadow-2xs cursor-pointer">
+                  <Upload className="h-3.5 w-3.5 text-red-600" />
+                  <span>{isUploadingReceipt ? 'Uploading...' : 'Upload Payment Receipt'}</span>
+                  <input
+                    type="file"
+                    accept="image/*,application/pdf"
+                    onChange={handleTrackingReceiptUpload}
+                    disabled={isUploadingReceipt}
+                    className="hidden"
+                  />
+                </label>
+                <a
+                  href={`https://wa.me/?text=${encodeURIComponent(
+                    `Hello Dainty Import, I would like to resolve payment confirmation for Order #${order.id}:`
+                  )}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 px-3 py-2 text-xs font-bold text-white shadow-2xs"
+                >
+                  <MessageCircle className="h-3.5 w-3.5" />
+                  <span>Send on WhatsApp</span>
+                </a>
+              </div>
             </section>
           )}
           {cancelled && <section className="rounded-2xl border border-red-300 bg-red-50 p-4"><div className="flex items-center gap-2 font-bold text-red-800"><XCircle className="h-5 w-5" />Order cancelled</div><p className="mt-1 text-xs text-red-700">Tracking ID #{order.id} has been cancelled.</p></section>}
@@ -227,7 +349,7 @@ export default function TrackOrderPage() {
           <section className="space-y-5 rounded-2xl border border-stone-200 bg-white p-5 shadow-sm sm:p-6">
             <div className="flex flex-col justify-between gap-2 border-b border-stone-100 pb-4 sm:flex-row sm:items-center">
               <div><p className="text-[10px] font-bold uppercase tracking-wide text-stone-400">Customer Tracking ID</p><h1 className="font-mono text-xl font-extrabold">#{order.id}</h1><p className="text-xs text-stone-500">Order placed {order.created_at ? new Date(order.created_at).toLocaleDateString() : 'recently'}</p></div>
-              <span className={`w-fit rounded-full px-3 py-1 text-xs font-bold ${cancelled ? 'bg-red-100 text-red-800' : delayed ? 'bg-amber-100 text-amber-900' : status === 'waiting_for_clearance' ? 'bg-amber-100 text-amber-900 border border-amber-300' : status === 'delivered' ? 'bg-stone-900 text-white' : 'bg-amber-100 text-amber-900'}`}>{cancelled ? 'Cancelled' : delayed ? 'Delayed in transit' : status === 'waiting_for_clearance' ? 'Waiting for clearance' : status === 'ready_for_delivery' ? 'Ready for delivery' : status === 'awaiting_confirmation' ? 'Payment Submitted (Verifying)' : status === 'pending' ? 'Pending payment' : status.replaceAll('_', ' ')}</span>
+              <span className={`w-fit rounded-full px-3 py-1 text-xs font-bold ${cancelled ? 'bg-red-100 text-red-800' : delayed ? 'bg-amber-100 text-amber-900' : status === 'waiting_for_clearance' ? 'bg-amber-100 text-amber-900 border border-amber-300' : status === 'delivered' ? 'bg-stone-900 text-white' : 'bg-amber-100 text-amber-900'}`}>{cancelled ? 'Cancelled' : delayed ? 'Delayed in transit' : status === 'waiting_for_clearance' ? 'Waiting for clearance' : status === 'ready_for_delivery' ? 'Ready for delivery' : status === 'awaiting_confirmation' ? 'Awaiting Payment Confirmation' : status === 'pending' ? 'Pending payment' : status.replaceAll('_', ' ')}</span>
             </div>
 
             {!cancelled && <div className="rounded-xl border border-amber-200 bg-amber-50 p-4">

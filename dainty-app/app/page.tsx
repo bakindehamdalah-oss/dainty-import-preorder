@@ -1849,7 +1849,7 @@ export default function StorefrontPage() {
 
   // Sync active preorder to Supabase preorders table and localStorage for short catalog link
     // Save order to Supabase ONLY when customer explicitly clicks Checkout
-  async function saveCheckoutOrderToSupabase(orderId: string, customer?: CustomerInfo) {
+  async function saveCheckoutOrderToSupabase(orderId: string, customer?: CustomerInfo, initialStatus: string = 'unpaid', receiptUrl?: string | null) {
     if (!orderId || cart.length === 0) return;
 
     const orderRecord: Record<string, any> = {
@@ -1872,7 +1872,9 @@ export default function StorefrontPage() {
       shipping_batch: activeShippingBatch.batchName,
       est_shipping_fee: estimatedShipping,
       shipping_timeline: shippingTimeline,
-      status: 'unpaid',
+      status: initialStatus || 'unpaid',
+      receipt_url: receiptUrl || null,
+      admin_notes: receiptUrl ? `<!--dainty_receipt:${receiptUrl}-->` : null,
       created_at: new Date().toISOString(),
     };
 
@@ -3320,7 +3322,8 @@ decoding="async"
           if (!activeOrderId) setActiveOrderId(ordId);
           await saveCheckoutOrderToSupabase(ordId, cust);
         }}
-        onPaymentSubmitted={async (ordId: string) => {
+        onPaymentSubmitted={async (ordId: string, cust?: CustomerInfo, receipt?: string | null) => {
+          await saveCheckoutOrderToSupabase(ordId, cust, 'awaiting_confirmation', receipt);
           setCart([]);
           setIsCartOpen(false);
         }}
