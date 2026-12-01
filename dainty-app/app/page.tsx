@@ -2631,23 +2631,6 @@ decoding="async"
           <div className="flex items-center gap-1.5">
             {cart.length > 0 && (
               <>
-                <a
-                  href={buildShareableCartUrl()}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1 rounded-lg border border-stone-200 bg-white px-2.5 py-1 text-xs font-semibold text-stone-700 hover:bg-stone-50 transition shadow-2xs"
-                  title="Open direct order page"
-                >
-                  View Order
-                </a>
-                <button
-                  type="button"
-                  onClick={handleCopyCartLink}
-                  className="inline-flex items-center gap-1 rounded-lg border border-amber-200 bg-amber-50/70 px-2.5 py-1 text-xs font-semibold text-amber-950 hover:bg-amber-100 hover:border-amber-300 shadow-2xs transition"
-                  title="Copy shareable order link"
-                >
-                  <span>{copiedLink ? 'Copied' : 'Share Order'}</span>
-                </button>
                 <button
                   type="button"
                   onClick={() => {
@@ -2737,94 +2720,70 @@ decoding="async"
               </button>
             </div>
           ) : (
-            <div className="space-y-2.5">
-              {cart.map((item, idx) => (
+            <div className="space-y-1.5">
+              {cart.map((item, idx) => {
+                const unitPrice = Number(mode === 'wholesale' ? item.product.wholesale_price : item.product.retail_price) || 0;
+                const fees = getProductShippingFees(item.product);
+                const unavailable = shippingMethod === 'air' ? !(fees.air > 0) : !(fees.sea > 0);
+                const meta = [item.selectedSize, item.selectedColor].filter(Boolean).join(' · ');
+                return (
                 <div
                   key={idx}
-                  className="flex items-center justify-between gap-3 rounded-xl border border-stone-200 bg-stone-50/50 p-2.5 shadow-2xs hover:bg-stone-50 transition"
+                  className="flex items-center gap-2 rounded-lg border border-stone-200 bg-white px-2 py-1.5"
                 >
-                  <div className="flex items-center gap-2.5 min-w-0 flex-1">
-                    {item.selectedImage ? (
-                      <img
-                        src={item.selectedImage}
-                        alt={item.product.name || 'Item'}
-                        loading="lazy"
-                        decoding="async"
-                        className="h-12 w-12 shrink-0 rounded-lg border border-stone-200 object-contain bg-white p-0.5"
-                      />
-                    ) : (
-                      <div className="h-12 w-12 shrink-0 rounded-lg border border-stone-200 bg-white flex items-center justify-center text-stone-400">
-                        <ShoppingBag className="h-5 w-5" />
-                      </div>
-                    )}
-                    <div className="min-w-0 flex-1">
-                      <div className="font-semibold truncate text-xs text-stone-900">
-                        {item.product.name || item.product.title || 'Product'}
-                      </div>
-                      <div className="text-[11px] text-stone-600 flex flex-wrap gap-1.5 mt-0.5">
-                        {item.selectedSize && (
-                          <span className="inline-flex items-center rounded bg-stone-100 px-1.5 py-0.5 font-semibold text-stone-800 border border-stone-200">
-                            Size: {item.selectedSize}
-                          </span>
-                        )}
-                        {item.selectedColor && (
-                          <span className="inline-flex items-center rounded bg-stone-100 px-1.5 py-0.5 font-semibold text-stone-700 border border-stone-200">
-                            Color: {item.selectedColor}
-                          </span>
-                        )}
-                      </div>
-                      <div className="font-bold text-xs text-stone-900 mt-0.5">
-                        ₦{((mode === 'wholesale' ? item.product.wholesale_price : item.product.retail_price) * item.quantity).toLocaleString()}
-                        <span className="text-[10px] font-normal text-stone-400 ml-1">
-                          (₦{Number(mode === 'wholesale' ? item.product.wholesale_price : item.product.retail_price).toLocaleString()} ea)
-                        </span>
-                      </div>
-                      <div className="text-[10px] text-stone-500 mt-0.5 flex flex-wrap gap-1.5">
-                        {getProductShippingFees(item.product).air > 0 ? (
-                          <span>Air: ₦{getProductShippingFees(item.product).air.toLocaleString()}</span>
-                        ) : (
-                          <span className="text-red-600 font-medium">Can&apos;t be shipped by air</span>
-                        )}
-                        <span>•</span>
-                        {getProductShippingFees(item.product).sea > 0 ? (
-                          <span>Sea: ₦{getProductShippingFees(item.product).sea.toLocaleString()}</span>
-                        ) : (
-                          <span className="text-red-600 font-medium">Can&apos;t be shipped by sea</span>
-                        )}
-                      </div>
+                  {item.selectedImage ? (
+                    <img
+                      src={item.selectedImage}
+                      alt={item.product.name || 'Item'}
+                      loading="lazy"
+                      decoding="async"
+                      className="h-9 w-9 shrink-0 rounded-md border border-stone-200 object-contain bg-white"
+                    />
+                  ) : (
+                    <div className="h-9 w-9 shrink-0 rounded-md border border-stone-200 bg-white flex items-center justify-center text-stone-400">
+                      <ShoppingBag className="h-4 w-4" />
                     </div>
+                  )}
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-xs font-semibold text-stone-900">
+                      {item.product.name || item.product.title || 'Product'}
+                    </p>
+                    <p className="truncate text-[10px] text-stone-500">
+                      {meta && <span>{meta} · </span>}
+                      <span className="font-bold text-stone-900">₦{(unitPrice * item.quantity).toLocaleString()}</span>
+                      {unavailable && <span className="font-medium text-red-600"> · No {shippingMethod}</span>}
+                    </p>
                   </div>
-
-                  <div className="flex flex-col items-end gap-1.5 shrink-0">
+                  <div className="flex shrink-0 items-center rounded-md border border-stone-300 bg-white">
                     <button
                       type="button"
-                      onClick={() => removeItem(item.product.id, item.selectedColor, item.selectedSize)}
-                      className="p-1 text-stone-400 hover:text-red-600 transition"
-                      title="Remove item"
+                      onClick={() => updateQuantity(item.product.id, item.selectedColor, item.selectedSize, -1)}
+                      className="p-1 hover:bg-stone-100 text-stone-700"
+                      aria-label="Decrease quantity"
                     >
-                      <Trash2 className="h-3.5 w-3.5" />
+                      <Minus className="h-3 w-3" />
                     </button>
-
-                    <div className="flex items-center rounded-lg border border-stone-300 bg-white shadow-2xs">
-                      <button
-                        type="button"
-                        onClick={() => updateQuantity(item.product.id, item.selectedColor, item.selectedSize, -1)}
-                        className="p-1 hover:bg-stone-100 text-stone-700"
-                      >
-                        <Minus className="h-3 w-3" />
-                      </button>
-                      <span className="px-2 font-bold text-xs text-stone-900">{item.quantity}</span>
-                      <button
-                        type="button"
-                        onClick={() => updateQuantity(item.product.id, item.selectedColor, item.selectedSize, 1)}
-                        className="p-1 hover:bg-stone-100 text-stone-700"
-                      >
-                        <Plus className="h-3 w-3" />
-                      </button>
-                    </div>
+                    <span className="min-w-5 px-1 text-center text-xs font-bold text-stone-900">{item.quantity}</span>
+                    <button
+                      type="button"
+                      onClick={() => updateQuantity(item.product.id, item.selectedColor, item.selectedSize, 1)}
+                      className="p-1 hover:bg-stone-100 text-stone-700"
+                      aria-label="Increase quantity"
+                    >
+                      <Plus className="h-3 w-3" />
+                    </button>
                   </div>
+                  <button
+                    type="button"
+                    onClick={() => removeItem(item.product.id, item.selectedColor, item.selectedSize)}
+                    className="shrink-0 p-1 text-stone-400 hover:text-red-600 transition"
+                    title="Remove item"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
                 </div>
-              ))}
+                );
+              })}
             </div>
           )}
         </div>

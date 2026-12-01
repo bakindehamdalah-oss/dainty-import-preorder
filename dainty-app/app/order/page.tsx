@@ -3,6 +3,7 @@
 import React, { useEffect, useState, useMemo } from 'react';
 import Link from 'next/link';
 import { supabase } from '../../lib/supabase';
+import { ordersDb } from '../../lib/supabasePublic';
 import CheckoutPaymentModal, { CustomerInfo } from '../components/CheckoutPaymentModal';
 import { WhatsAppIcon } from '../components/WhatsAppIcon';
 import {
@@ -156,7 +157,7 @@ export default function OrderCatalogPage() {
       // 1. Try fetching from Supabase preorders table
       if (id) {
         try {
-          const { data, error } = await supabase
+          const { data, error } = await ordersDb
             .from('preorders')
             .select('*')
             .eq('id', id)
@@ -274,7 +275,7 @@ export default function OrderCatalogPage() {
     const { data: { session } } = await supabase.auth.getSession();
     if (!session) {
       setIsAdminUnlocked(false);
-      setAdminSaveError('Your admin session has expired. Sign in through the admin dashboard to edit this order.');
+      setAdminSaveError('Your Dainty session has expired. Sign in through the Dainty dashboard to edit this order.');
       return;
     }
 
@@ -293,7 +294,7 @@ export default function OrderCatalogPage() {
       admin_notes: editedAdminNotes,
     };
 
-    const { error } = await supabase.from('preorders').upsert([updatedRecord]);
+    const { error } = await ordersDb.from('preorders').upsert([updatedRecord]);
     if (error) {
       setIsSaving(false);
       setAdminSaveError(`Could not save this order: ${error.message}`);
@@ -388,7 +389,7 @@ export default function OrderCatalogPage() {
 
             {isAdminUnlocked && (
               <span className="inline-flex items-center rounded-lg border border-amber-300 bg-amber-100 px-2.5 py-1 text-xs font-bold text-amber-900">
-                Admin Editing
+                Dainty Editing
               </span>
             )}
 
@@ -438,7 +439,7 @@ export default function OrderCatalogPage() {
               <div className="flex items-center justify-between rounded-xl border border-amber-300 bg-amber-50 p-3 text-xs text-amber-950 font-medium">
                 <div className="flex items-center gap-2">
                   <Sparkles className="h-4 w-4 text-[#fa9d26] shrink-0" />
-                  <span>Admin Mode Active: You can adjust quantities, remove items, or switch shipping method.</span>
+                  <span>Dainty Editing Active: You can adjust quantities, remove items, or switch shipping method.</span>
                 </div>
                 <div className="ml-auto flex flex-col items-end gap-1">
                   {adminSaveError && <span role="alert" className="max-w-xs text-[11px] font-semibold text-red-700">{adminSaveError}</span>}
@@ -745,7 +746,7 @@ export default function OrderCatalogPage() {
             {isAdminUnlocked && (
               <div className="rounded-2xl border border-amber-200 bg-amber-50/60 p-4">
                 <div className="text-xs font-bold text-amber-950 uppercase tracking-wider mb-2">
-                  Admin: Change Shipping Method
+                  Dainty: Change Shipping Method
                 </div>
                 <div className="grid grid-cols-2 gap-2">
                   <button
@@ -859,7 +860,7 @@ export default function OrderCatalogPage() {
           whatsappNumber={storeWhatsappNumber}
           onSaveOrderInfo={async (cust: CustomerInfo) => {
             try {
-              await supabase.from('preorders').update({
+              await ordersDb.from('preorders').update({
                 customer_name: cust.name,
                 customer_phone: cust.phone,
                 customer_address: cust.location || cust.address,

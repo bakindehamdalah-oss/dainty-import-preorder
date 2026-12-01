@@ -49,6 +49,18 @@ type Preorder = {
 
 const statusOrder = ['pending', 'paid', 'ordered', 'shipped', 'waiting_for_clearance', 'ready_for_delivery', 'delivered'];
 
+const NIGERIAN_STATES = ['Abia','Adamawa','Akwa Ibom','Anambra','Bauchi','Bayelsa','Benue','Borno','Cross River','Delta','Ebonyi','Edo','Ekiti','Enugu','Gombe','Imo','Jigawa','Kaduna','Kano','Katsina','Kebbi','Kogi','Kwara','Lagos','Nasarawa','Niger','Ogun','Ondo','Osun','Oyo','Plateau','Rivers','Sokoto','Taraba','Yobe','Zamfara','Abuja','FCT'];
+
+function getDeliveryState(city?: string | null, address?: string | null): string {
+  const text = [address, city].filter(Boolean).join(', ');
+  if (!text.trim()) return 'To be confirmed';
+  const lower = text.toLowerCase();
+  const found = NIGERIAN_STATES.find((st) => new RegExp(`\\b${st.toLowerCase()}\\b`).test(lower));
+  if (found) return found === 'FCT' ? 'Abuja' : found;
+  const parts = text.split(',').map((p) => p.trim()).filter(Boolean);
+  return parts[parts.length - 1] || 'To be confirmed';
+}
+
 export default function TrackOrderPage() {
   const [trackingInput, setTrackingInput] = useState(() => {
     if (typeof window !== 'undefined') {
@@ -178,7 +190,7 @@ export default function TrackOrderPage() {
       const res = await uploadAndSavePaymentReceipt(file, order.id);
       if (res.success && res.url) {
         setOrder((prev) => prev ? { ...prev, receipt_url: res.url, status: 'awaiting_confirmation' } : null);
-        setReceiptUploadMsg('Receipt uploaded successfully! Available to admin.');
+        setReceiptUploadMsg('Receipt uploaded successfully! Dainty will confirm it shortly.');
       } else {
         setReceiptUploadMsg(res.error || 'Failed to upload receipt. Please send via WhatsApp.');
       }
@@ -191,8 +203,11 @@ export default function TrackOrderPage() {
 
   const arrival = useMemo(() => {
     if (!order) return null;
-    const from = order.shipped_at || order.china_ordered_at || order.payment_date || order.created_at;
-    const date = from ? new Date(from) : new Date('2026-11-27T00:00:00.000Z');
+    const st = String(order.status || '').toLowerCase().trim();
+    const confirmed = Boolean(order.payment_date) || ['paid', 'ordered', 'shipped', 'delayed', 'waiting_for_clearance', 'ready_for_delivery', 'delivered'].includes(st);
+    if (!confirmed) return null;
+    const from = order.shipped_at || order.payment_date || order.china_ordered_at || order.created_at;
+    const date = from ? new Date(from) : new Date();
     if (order.shipping_method === 'sea') date.setMonth(date.getMonth() + 3);
     else date.setDate(date.getDate() + 21);
     return date.toLocaleDateString('en-NG', { weekday: 'short', day: 'numeric', month: 'long', year: 'numeric' });
@@ -267,7 +282,7 @@ export default function TrackOrderPage() {
                 <span>Awaiting Payment Confirmation</span>
               </div>
               <p className="text-xs sm:text-sm text-amber-900 leading-relaxed">
-                Your order is currently <strong>awaiting payment confirmation till it is confirmed by the admin</strong>. Once verified, China procurement will commence immediately.
+                Your order is currently <strong>awaiting payment confirmation till it is confirmed by Dainty</strong>. Once verified, China procurement will commence immediately.
               </p>
 
               {/* Receipt Options on Tracking Page */}
@@ -278,7 +293,7 @@ export default function TrackOrderPage() {
                   </span>
                   <span className="text-[11px] text-amber-800">
                     {trackingReceiptUrl
-                      ? 'Your receipt has been submitted and is accessible on the admin dashboard.'
+                      ? 'Your receipt has been submitted and has been received by Dainty.'
                       : 'Upload your bank transfer receipt or send it directly on WhatsApp to speed up confirmation.'}
                   </span>
                   {receiptUploadMsg && (
@@ -337,7 +352,7 @@ export default function TrackOrderPage() {
                 <span>Payment Not Confirmed</span>
               </div>
               <p className="text-xs text-red-800 leading-relaxed">
-                Your payment could not be verified by our admin. Please re-upload your payment receipt below or contact us on WhatsApp so we can confirm your transfer manually.
+                Your payment could not be verified by Dainty. Please re-upload your payment receipt below or contact us on WhatsApp so we can confirm your transfer manually.
               </p>
               <div className="pt-1 flex items-center gap-2 flex-wrap">
                 <label className="inline-flex items-center gap-1.5 rounded-xl border border-red-300 bg-white hover:bg-red-50 px-3 py-2 text-xs font-bold text-red-800 shadow-2xs cursor-pointer">
@@ -381,7 +396,7 @@ export default function TrackOrderPage() {
                 </div>
                 <div className="flex-1">
                   <p className="text-[10px] font-bold uppercase tracking-wide text-amber-800">Estimated arrival in Nigeria</p>
-                  <p className="mt-0.5 text-lg font-extrabold">{order.revised_arrival_date || arrival}</p>
+                  {arrival ? <p className="mt-0.5 text-lg font-extrabold">{order.revised_arrival_date || arrival}</p> : <p className="mt-0.5 text-sm font-bold text-stone-800">Shows once your payment is confirmed</p>}
                   <p className="text-xs text-stone-600">
                     {order.shipping_method === 'sea'
                       ? 'Sea Cargo: Approximately 3 months from dispatch.'
@@ -443,7 +458,7 @@ export default function TrackOrderPage() {
             {!cancelled && <div className="space-y-3"><h2 className="text-xs font-bold uppercase tracking-wide">Order progress</h2><div className="space-y-4">{steps.map((step, index) => {const Icon = step.icon; const done = currentStep >= index; return <div key={step.id} className="flex gap-3"><div className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-full ${done ? delayed && index === 3 ? 'bg-amber-500 text-white' : 'bg-[#fa9d26] text-white' : 'border border-stone-300 text-stone-400'}`}><Icon className="h-4 w-4" /></div><div className="flex-1"><div className="flex flex-wrap justify-between gap-1"><p className={`text-sm font-bold ${done ? 'text-stone-900' : 'text-stone-400'}`}>{step.label}</p>{step.date && done && <span className="text-[11px] text-stone-400">{new Date(step.date).toLocaleDateString()}</span>}</div>{step.id === 'shipped' && delayed && order.delay_reason && <p className="mt-1 text-xs text-amber-800">{order.delay_reason}</p>}</div></div>})}</div></div>}
           </section>
 
-          <section className="rounded-2xl border border-stone-200 bg-white p-5 shadow-sm"><h2 className="mb-3 flex items-center gap-2 border-b border-stone-100 pb-3 text-xs font-bold uppercase tracking-wide"><User className="h-4 w-4 text-[#fa9d26]" />Customer information</h2><div className="grid gap-3 text-sm sm:grid-cols-3"><div><p className="text-[10px] font-bold uppercase text-stone-400">Name</p><p className="font-semibold">{order.customer_name || 'Not provided'}</p></div><div><p className="text-[10px] font-bold uppercase text-stone-400">Phone / WhatsApp</p><p>{maskedPhone}</p></div><div><p className="text-[10px] font-bold uppercase text-stone-400">Delivery address</p><p>{order.customer_city || (order.customer_address ? 'Address on file (shown privately by the admin)' : 'To be confirmed')}</p></div></div></section>
+          <section className="rounded-2xl border border-stone-200 bg-white p-5 shadow-sm"><h2 className="mb-3 flex items-center gap-2 border-b border-stone-100 pb-3 text-xs font-bold uppercase tracking-wide"><User className="h-4 w-4 text-[#fa9d26]" />Customer information</h2><div className="grid gap-3 text-sm sm:grid-cols-3"><div><p className="text-[10px] font-bold uppercase text-stone-400">Name</p><p className="font-semibold">{order.customer_name || 'Not provided'}</p></div><div><p className="text-[10px] font-bold uppercase text-stone-400">Phone / WhatsApp</p><p>{maskedPhone}</p></div><div><p className="text-[10px] font-bold uppercase text-stone-400">Delivery state</p><p>{getDeliveryState(order.customer_city, order.customer_address)}</p></div></div></section>
 
           <section className="rounded-2xl border border-stone-200 bg-white p-5 shadow-sm"><div className="mb-2 flex items-center justify-between border-b border-stone-100 pb-3"><h2 className="flex items-center gap-2 text-xs font-bold uppercase tracking-wide"><ShoppingBag className="h-4 w-4 text-[#fa9d26]" />Full order ({order.total_pieces || 0} pcs)</h2><Link href={`/order?id=${order.id}`} className="inline-flex items-center gap-1 text-xs font-bold text-amber-800">View order <ExternalLink className="h-3 w-3" /></Link></div>
             <div className="divide-y divide-stone-100">{(order.items || []).map((item, i) => {

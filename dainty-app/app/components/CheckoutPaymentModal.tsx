@@ -612,7 +612,7 @@ export default function CheckoutPaymentModal({
                   {receiptUploadSuccess && (
                     <div className="rounded-lg bg-emerald-50 border border-emerald-200 p-2 text-center text-xs font-bold text-emerald-800 flex items-center justify-center gap-1.5">
                       <CheckCircle2 className="h-4 w-4 text-emerald-600 shrink-0" />
-                      <span>Receipt uploaded successfully! Available on admin dashboard.</span>
+                      <span>Receipt uploaded successfully! Dainty will confirm it shortly.</span>
                     </div>
                   )}
 

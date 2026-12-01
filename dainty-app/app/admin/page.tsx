@@ -2,10 +2,13 @@
 
 import { ChangeEvent, FormEvent, useEffect, useState, useRef } from 'react';
 import { supabase } from '../../lib/supabase';
+import { ordersDb } from '../../lib/supabasePublic';
+import DashboardHome from './DashboardHome';
+import AdminSidebar, { AdminNavTarget } from './AdminSidebar';
 import { compressImageFiles } from '../../lib/imageCompressor';
 import { getShippingBatch, getNextBatchName } from '../../lib/shippingBatches';
 import { Session } from '@supabase/supabase-js';
-import { Upload, Trash2, Download, FileText, Plus, LogOut, Check, FolderPlus, RefreshCw, X, ShieldAlert, Sparkles, Layers, Image as ImageIcon, Ship, Plane, Tag, Box, Package, Info, Pencil, Save, Settings, Phone, Search, Sliders, Edit2, CheckSquare, ExternalLink, User, UserPlus, MapPin, Truck, CheckCircle2, Clock, CreditCard, MessageCircle, AlertCircle, ChevronRight, Eye , ArrowRight } from 'lucide-react';
+import { Upload, Trash2, Download, FileText, Plus, LogOut, Check, FolderPlus, RefreshCw, X, ShieldAlert, Sparkles, Layers, Image as ImageIcon, Ship, Plane, Tag, Box, Package, Info, Pencil, Save, Settings, Phone, Search, Sliders, Edit2, CheckSquare, ExternalLink, User, UserPlus, MapPin, Truck, CheckCircle2, Clock, CreditCard, MessageCircle, AlertCircle, ChevronRight, Eye , ArrowRight, Menu, Bell } from 'lucide-react';
 
 type Category = {
   id: string;
@@ -271,14 +274,24 @@ export default function AdminPage() {
   const [editingCategory, setEditingCategory] = useState<EditCategoryState | null>(null);
   const [preorders, setPreorders] = useState<PreorderAdminRecord[]>([]);
   const [customers, setCustomers] = useState<Customer[]>([]);
-  const [adminActiveTab, setAdminActiveTab] = useState<'upload' | 'published' | 'inventory'>(() => {
+  const [adminActiveTab, setAdminActiveTab] = useState<'home' | 'upload' | 'published' | 'inventory'>(() => {
     if (typeof window !== 'undefined') {
       const tabParam = new URLSearchParams(window.location.search).get('tab');
-      if (tabParam === 'upload' || tabParam === 'published' || tabParam === 'inventory') {
+      if (tabParam === 'home' || tabParam === 'upload' || tabParam === 'published' || tabParam === 'inventory') {
         return tabParam;
       }
     }
-    return 'upload';
+    return 'home';
+  });
+  const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [navTarget, setNavTarget] = useState<AdminNavTarget>(() => {
+    if (typeof window !== 'undefined') {
+      const tabParam = new URLSearchParams(window.location.search).get('tab');
+      if (tabParam === 'upload') return 'add-product';
+      if (tabParam === 'published') return 'products';
+      if (tabParam === 'inventory') return 'orders';
+    }
+    return 'home';
   });
   const [adminActiveSubTab, setAdminActiveSubTab] = useState<'pipeline' | 'customers'>('pipeline');
   const [orderStatusFilter, setOrderStatusFilter] = useState<string>('all');
@@ -406,7 +419,7 @@ export default function AdminPage() {
       const fourteenDaysAgoISO = new Date(fourteenDaysAgoMs).toISOString();
 
       try {
-        await supabase
+        await ordersDb
           .from('preorders')
           .delete()
           .or('status.eq.unpaid,status.is.null')
@@ -418,7 +431,7 @@ export default function AdminPage() {
       // Purge practice orders placed before today (Nov 27, 2026)
       const nov27CutoffMs = new Date('2026-11-27T00:00:00.000Z').getTime();
       try {
-        await supabase
+        await ordersDb
           .from('preorders')
           .delete()
           .lt('created_at', '2026-11-27T00:00:00.000Z');
@@ -426,7 +439,7 @@ export default function AdminPage() {
         console.warn('Auto-cleanup of practice orders before Nov 27 notice:', cleanPracticeErr);
       }
 
-      const preordersRes = await supabase
+      const preordersRes = await ordersDb
         .from('preorders')
         .select('*')
         .order('created_at', { ascending: false })
@@ -544,7 +557,7 @@ export default function AdminPage() {
     }
     try {
       const nov27ISO = '2026-11-27T00:00:00.000Z';
-      const { error } = await supabase
+      const { error } = await ordersDb
         .from('preorders')
         .delete()
         .lt('created_at', nov27ISO);
@@ -578,7 +591,7 @@ export default function AdminPage() {
       prev.map((o) => (o.id === orderId ? { ...o, shipping_batch: nextBatch, admin_notes: updatedNotes } : o))
     );
     try {
-      await supabase.from('preorders').update({ admin_notes: updatedNotes }).eq('id', orderId);
+      await ordersDb.from('preorders').update({ admin_notes: updatedNotes }).eq('id', orderId);
       setStatusMsg(`Order #${orderId} moved to ${nextBatch}.`);
     } catch (err: any) {
       console.warn('Update batch error:', err);
@@ -658,7 +671,7 @@ export default function AdminPage() {
     );
 
     try {
-      await supabase.from('preorders').update(updatePayload).eq('id', orderId);
+      await ordersDb.from('preorders').update(updatePayload).eq('id', orderId);
     } catch (err) {
       console.warn('Supabase preorders update notice:', err);
     }
@@ -691,7 +704,7 @@ export default function AdminPage() {
     );
 
     try {
-      const { error } = await supabase.from('preorders').update(fullPayload).eq('id', orderId);
+      const { error } = await ordersDb.from('preorders').update(fullPayload).eq('id', orderId);
       if (error) {
         console.warn('Supabase update order status error:', error);
         if (originalOrder) setPreorders((prev) => prev.map((o) => o.id === orderId ? originalOrder : o));
@@ -1972,35 +1985,84 @@ export default function AdminPage() {
     );
   }
 
-  return (
-    <div className="min-h-screen bg-stone-100 text-stone-900">
-      {/* Top Header */}
-      <header className="sticky top-0 z-30 border-b border-stone-200 bg-white/95 px-4 py-3 backdrop-blur-xs">
-        <div className="mx-auto flex max-w-6xl items-center justify-between">
-          <div className="flex items-center gap-2.5">
-            <img src="/logo.png" alt="Dainty Import" className="h-9 w-auto object-contain" />
-            <div>
-              <h1 className="text-sm font-bold text-stone-900 leading-tight">Dainty Import Admin</h1>
-              <span className="text-[10px] font-semibold text-[#fa9d26] uppercase tracking-wider">Dainty Sourcing Catalog Management</span>
-            </div>
-          </div>
+  const awaitingPaymentCount = preorders.filter((p) => p.status === 'awaiting_confirmation').length;
 
-          <div className="flex items-center gap-3">
-            <a
-              href="/"
-              target="_blank"
-              rel="noreferrer"
-              className="text-xs font-medium text-stone-600 hover:text-stone-900 underline"
-            >
-              View Storefront ↗
-            </a>
+  function navigateDashboard(target: AdminNavTarget) {
+    setNavTarget(target);
+    const tab: 'home' | 'upload' | 'published' | 'inventory' =
+      target === 'home' ? 'home'
+      : target === 'products' ? 'published'
+      : target === 'add-product' || target === 'categories' ? 'upload'
+      : 'inventory';
+    setAdminActiveTab(tab);
+    if (target === 'orders') { setAdminActiveSubTab('pipeline'); setOrderStatusFilter('all'); }
+    if (target === 'confirm-payments') { setAdminActiveSubTab('pipeline'); setOrderStatusFilter('awaiting_confirmation'); }
+    if (target === 'customers') setAdminActiveSubTab('customers');
+    if (typeof window !== 'undefined') {
+      const url = new URL(window.location.href);
+      url.searchParams.set('tab', tab);
+      window.history.replaceState(null, '', url.toString());
+      window.setTimeout(() => {
+        const anchor = target === 'add-product' ? 'upload-form' : target === 'categories' ? 'upload' : null;
+        if (anchor) document.getElementById(anchor)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        else window.scrollTo({ top: 0, behavior: 'smooth' });
+      }, 60);
+    }
+  }
+
+  return (
+    <div className="min-h-screen bg-[#f6f5f3] text-stone-900 lg:flex">
+      <AdminSidebar
+        open={sidebarOpen}
+        onClose={() => setSidebarOpen(false)}
+        active={navTarget}
+        onNavigate={navigateDashboard}
+        onSignOut={handleSignOut}
+        userEmail={session?.user?.email}
+        orderCount={preorders.length}
+        awaitingCount={awaitingPaymentCount}
+        productCount={products.length}
+      />
+
+      <div className="min-w-0 flex-1">
+      {/* Top Bar */}
+      <header className="sticky top-0 z-30 border-b border-stone-200 bg-white/95 px-4 py-3 backdrop-blur-xs sm:px-6">
+        <div className="mx-auto flex max-w-6xl items-center justify-between gap-3">
+          <div className="flex min-w-0 items-center gap-3">
             <button
-              onClick={handleSignOut}
-              className="inline-flex items-center gap-1 rounded-lg border border-stone-200 px-2.5 py-1.5 text-xs font-medium text-stone-600 hover:bg-stone-100"
+              type="button"
+              onClick={() => setSidebarOpen(true)}
+              className="rounded-lg border border-stone-200 p-2 text-stone-700 hover:bg-stone-100 lg:hidden"
+              aria-label="Open menu"
             >
-              <LogOut className="h-3.5 w-3.5" />
-              Sign Out
+              <Menu className="h-5 w-5" />
             </button>
+            <img src="/logo.png" alt="Dainty Import" className="h-7 w-auto object-contain lg:hidden" />
+            <h1 className="hidden truncate text-sm font-semibold text-stone-900 lg:block">
+              {({
+                home: 'Home',
+                orders: 'Orders',
+                'confirm-payments': 'Confirm Payments',
+                products: 'Products',
+                'add-product': 'Add Product',
+                categories: 'Product Categories',
+                customers: 'Customers',
+              } as Record<AdminNavTarget, string>)[navTarget]}
+            </h1>
+          </div>
+          <div className="flex items-center gap-2">
+            {awaitingPaymentCount > 0 && (
+              <button
+                type="button"
+                onClick={() => navigateDashboard('confirm-payments')}
+                className="relative rounded-full border border-stone-200 bg-stone-50 p-2 text-stone-700 hover:bg-stone-100"
+                aria-label="Payments to confirm"
+              >
+                <Bell className="h-4 w-4" />
+                <span className="absolute -right-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-[#fa9d26] px-1 text-[9px] font-bold text-white">{awaitingPaymentCount}</span>
+              </button>
+            )}
+            <span className="flex h-8 w-8 items-center justify-center rounded-full bg-stone-100 text-xs font-bold text-stone-700">D</span>
           </div>
         </div>
       </header>
@@ -2022,6 +2084,7 @@ export default function AdminPage() {
                   type="button"
                   onClick={() => {
                     setAdminActiveTab('published');
+                    setNavTarget('products');
                     if (typeof window !== 'undefined') {
                       const url = new URL(window.location.href);
                       url.searchParams.set('tab', 'published');
@@ -2038,48 +2101,18 @@ export default function AdminPage() {
           </div>
         )}
 
-        {/* Admin Navigation: 3 Distinct Pages / Tabs */}
-        <nav aria-label="Admin views" className="sticky top-[57px] z-20 -mx-4 flex gap-2 border-b border-stone-200 bg-stone-100/95 p-2 backdrop-blur sm:top-[61px] sm:mx-0 sm:rounded-2xl sm:border sm:bg-white sm:p-2 sm:shadow-xs">
-          {[
-            { id: 'upload', label: 'Upload Products', icon: Upload, count: null },
-            { id: 'published', label: 'Published Products', icon: CheckSquare, count: products.length },
-            { id: 'inventory', label: 'Inventory & Orders', icon: Package, count: preorders.length },
-          ].map((item) => {
-            const Icon = item.icon;
-            const isActive = adminActiveTab === item.id;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => {
-                  setAdminActiveTab(item.id as 'upload' | 'published' | 'inventory');
-                  if (typeof window !== 'undefined') {
-                    const url = new URL(window.location.href);
-                    url.searchParams.set('tab', item.id);
-                    window.history.replaceState(null, '', url.toString());
-                  }
-                }}
-                className={`flex-1 flex items-center justify-center gap-1.5 sm:gap-2 rounded-xl px-2.5 py-2.5 text-xs font-bold transition ${
-                  isActive
-                    ? 'bg-[#fa9d26] text-white shadow-xs'
-                    : 'bg-white sm:bg-stone-50 text-stone-700 hover:bg-stone-100 hover:text-stone-900 border border-stone-200/70'
-                }`}
-              >
-                <Icon className="h-4 w-4 shrink-0" />
-                <span className="truncate">{item.label}</span>
-                {item.count !== null && (
-                  <span
-                    className={`rounded-full px-2 py-0.5 text-[10px] font-extrabold ${
-                      isActive ? 'bg-white/25 text-white' : 'bg-stone-200 text-stone-700'
-                    }`}
-                  >
-                    {item.count}
-                  </span>
-                )}
-              </button>
-            );
-          })}
-        </nav>
+
+        {adminActiveTab === 'home' && (
+          <DashboardHome
+            orders={preorders}
+            productCount={products.length}
+            categoryCount={categories.length}
+            customerCount={customers.length}
+            onOpenOrders={() => navigateDashboard('orders')}
+            onConfirmPayments={() => navigateDashboard('confirm-payments')}
+            onAddProduct={() => navigateDashboard('add-product')}
+          />
+        )}
 
         {/* TAB 1: UPLOAD PRODUCTS */}
         {adminActiveTab === 'upload' && (
@@ -2913,6 +2946,7 @@ export default function AdminPage() {
                       type="button"
                       onClick={() => {
                         setAdminActiveTab('upload');
+                        setNavTarget('add-product');
                         if (typeof window !== 'undefined') {
                           const url = new URL(window.location.href);
                           url.searchParams.set('tab', 'upload');
@@ -3336,7 +3370,7 @@ export default function AdminPage() {
               <div className="inline-flex rounded-xl bg-stone-100 p-1 text-xs font-semibold text-stone-600">
                 <button
                   type="button"
-                  onClick={() => setAdminActiveSubTab('pipeline')}
+                  onClick={() => { setAdminActiveSubTab('pipeline'); setNavTarget('orders'); }}
                   className={`rounded-lg px-3 py-1.5 transition ${
                     adminActiveSubTab === 'pipeline'
                       ? 'bg-white text-stone-900 shadow-2xs font-bold'
@@ -3347,7 +3381,7 @@ export default function AdminPage() {
                 </button>
                 <button
                   type="button"
-                  onClick={() => setAdminActiveSubTab('customers')}
+                  onClick={() => { setAdminActiveSubTab('customers'); setNavTarget('customers'); }}
                   className={`rounded-lg px-3 py-1.5 transition ${
                     adminActiveSubTab === 'customers'
                       ? 'bg-white text-stone-900 shadow-2xs font-bold'
@@ -4513,6 +4547,7 @@ export default function AdminPage() {
         )}
 
       </main>
+      </div>
       {zoomedReceipt && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4"
