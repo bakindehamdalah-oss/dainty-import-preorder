@@ -81,15 +81,21 @@ export default function OrderCatalogPage() {
   // Real-time status sync when admin updates payment or fulfillment
   useEffect(() => {
     if (!orderId) return;
-    // Light polling (only while the tab is visible) so status changes show without a reload.
-    const timer = window.setInterval(async () => {
-      if (document.visibilityState !== 'visible') return;
-      const { data } = await fetchOrderById(orderId);
-      if (data) setOrder((prev) => ({ ...prev, ...(data as PreorderRecord) }));
-    }, 60000);
+    const channel = supabase
+      .channel(`order_realtime_${orderId}`)
+      .on(
+        'postgres_changes',
+        { event: 'UPDATE', schema: 'public', table: 'preorders', filter: `id=eq.${orderId}` },
+        (payload) => {
+          if (payload.new) {
+            setOrder((prev) => ({ ...prev, ...(payload.new as PreorderRecord) }));
+          }
+        }
+      )
+      .subscribe();
 
     return () => {
-      window.clearInterval(timer);
+      supabase.removeChannel(channel);
     };
   }, [orderId]);
 

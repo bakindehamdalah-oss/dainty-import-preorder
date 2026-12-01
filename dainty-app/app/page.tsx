@@ -86,23 +86,8 @@ type CartItem = {
   selectedImage?: string | null;
 };
 
-// Check strictly if this category or product belongs to the iPhone Cases category
-function isStrictIphoneCaseCategory(category?: Category | null, product?: Product | null): boolean {
-  const catName = (category?.name || category?.slug || '').toLowerCase();
-  const prodName = (product?.name || product?.title || '').toLowerCase();
-  const isCat = catName.includes('iphone') || (catName.includes('case') && !catName.includes('briefcase') && !catName.includes('suitcase'));
-  const isProd = (prodName.includes('iphone') && (prodName.includes('case') || prodName.includes('cover') || prodName.includes('casing') || prodName.includes('clear') || prodName.includes('silicone') || prodName.includes('leather'))) ||
-                 (prodName.includes('case') && (prodName.includes('11') || prodName.includes('12') || prodName.includes('13') || prodName.includes('14') || prodName.includes('15') || prodName.includes('16') || prodName.includes('pro') || prodName.includes('promax') || prodName.includes('max') || prodName.includes('plus')));
-  return Boolean(isCat || isProd);
-}
-
 // Extract wholesale MOQ: strictly per item by default unless category MOQ is explicitly stated
 function getProductWholesaleMOQ(product: Product, category?: Category | null): number {
-  // 1. Strictly for iPhone Cases: always 50 pieces across the category for mix & match
-  if (isStrictIphoneCaseCategory(category, product)) {
-    return 50;
-  }
-
   // 2. A whole-category rule is authoritative over item-level values
   if (getProductMOQScope(product, category) === 'category' && Number(category?.wholesale_moq) > 0) {
     return Number(category?.wholesale_moq);
@@ -130,11 +115,6 @@ function getProductWholesaleMOQ(product: Product, category?: Category | null): n
 
 // Extract wholesale MOQ scope: strictly per-item by default unless category MOQ is explicitly chosen
 function getProductMOQScope(product: Product, category?: Category | null): 'category' | 'item' {
-  // iPhone cases are ALWAYS category-wide mix and match
-  if (isStrictIphoneCaseCategory(category, product)) {
-    return 'category';
-  }
-
   // 1. If product explicitly specifies its own scope
   if (product.moq_scope === 'item') return 'item';
   if (product.moq_scope === 'category') return 'category';
@@ -1397,14 +1377,24 @@ export default function StorefrontPage() {
     }
     checkPaymentStatus();
 
-    // Light polling (only while the tab is visible) so payment confirmation shows up without a reload.
-    const timer = window.setInterval(() => {
-      if (document.visibilityState === 'visible') void checkPaymentStatus();
-    }, 60000);
+    const channel = supabase
+      .channel(`cart_status_${activeOrderId}`)
+      .on(
+        'postgres_changes',
+        { event: 'UPDATE', schema: 'public', table: 'preorders', filter: `id=eq.${activeOrderId}` },
+        (payload) => {
+          if (active && payload.new) {
+            const s = String((payload.new as { status?: string }).status || '').toLowerCase().trim();
+            const paid = ['paid', 'ordered', 'shipped', 'waiting_for_clearance', 'ready_for_delivery', 'delivered'].includes(s) || Boolean((payload.new as { payment_date?: string }).payment_date);
+            setOrderPaymentConfirmed(paid);
+          }
+        }
+      )
+      .subscribe();
 
     return () => {
       active = false;
-      window.clearInterval(timer);
+      supabase.removeChannel(channel);
     };
   }, [activeOrderId]);
   const isInitialCartLoadRef = useRef(false);
@@ -1445,32 +1435,8 @@ export default function StorefrontPage() {
       } else {
         setSettings(settingsRes.data);
         const fetchedCats: Category[] = categoriesRes.data || [];
-        const normalizedCats = fetchedCats.map((cat) => {
-          const n = (cat.name || cat.slug || '').toLowerCase();
-          // Strictly for iPhone Cases category, always 50 pieces and category-wide MOQ
-          if (n.includes('iphone') || (n.includes('case') && !n.includes('briefcase') && !n.includes('suitcase'))) {
-            return { ...cat, wholesale_moq: 50, moq_scope: 'category' as const };
-          }
-          return cat;
-        });
+        const normalizedCats = fetchedCats;
 
-        // Proactively synchronize Supabase category record so it never reverts to 10
-        const iphoneCatRecord = fetchedCats.find((c) => {
-          const n = (c.name || c.slug || '').toLowerCase();
-          return n.includes('iphone') || (n.includes('case') && !n.includes('briefcase') && !n.includes('suitcase'));
-        });
-        if (iphoneCatRecord && (Number(iphoneCatRecord.wholesale_moq) !== 50 || iphoneCatRecord.moq_scope !== 'category')) {
-          supabase
-            .from('categories')
-            .update({ wholesale_moq: 50, moq_scope: 'category' })
-            .eq('id', iphoneCatRecord.id)
-            .then(() => {
-              supabase
-                .from('products')
-                .update({ wholesale_moq: 50, min_order_qty: 50, moq_scope: 'category' })
-                .eq('category_id', iphoneCatRecord.id);
-            });
-        }
         setCategories(normalizedCats);
         const freshProducts = productsRes.data || [];
         setProducts(freshProducts);
@@ -2207,7 +2173,7 @@ export default function StorefrontPage() {
                 );
                 const imgUrl = previewImg?.image_url || previewImg?.images?.[0] || null;
 
-                const isIphoneCases = c.name.toLowerCase().includes('case') || c.name.toLowerCase().includes('iphone');
+                const isIphoneCases = c.moq_scope === 'category' && Number(c.wholesale_moq) > 0;
                 const isSelected = selectedCategory === c.id;
 
                 return (
@@ -2242,7 +2208,7 @@ decoding="async"
 
                       {isIphoneCases && (
                         <div className="absolute top-2 left-2 rounded-md bg-[#fa9d26] px-1.5 py-0.5 text-[9px] font-extrabold text-white shadow-xs">
-                          50 pcs MOQ
+                          {Number(c.wholesale_moq)} pcs MOQ
                         </div>
                       )}
 
@@ -2448,11 +2414,7 @@ decoding="async"
                   <span className="text-[10px] font-extrabold uppercase tracking-wider text-[#b86200]">
                     Active Category
                   </span>
-                  {selectedCategoryName.toLowerCase().includes('case') && (
-                    <span className="rounded-full bg-[#fa9d26] px-2 py-0.2 text-[9px] font-black text-white">
-                      50 pcs MOQ
-                    </span>
-                  )}
+
                 </div>
                 <h2 className="text-base sm:text-lg font-bold text-stone-900 leading-tight">
                   {selectedCategoryName}
@@ -2925,7 +2887,7 @@ decoding="async"
                   </div>
                   <div className="rounded-lg bg-white p-2.5 border border-stone-200/80">
                     <p className="text-xs font-bold text-[#b86200]">Wholesale Mode</p>
-                    <p className="text-[11px] text-stone-500 mt-0.5">Discounted bulk factory rates for resellers. Minimum order quantities apply (e.g. mix & match iPhone cases at 50 pcs MOQ).</p>
+                    <p className="text-[11px] text-stone-500 mt-0.5">Discounted bulk factory rates for resellers. Minimum order quantities apply.</p>
                   </div>
                 </div>
               </div>

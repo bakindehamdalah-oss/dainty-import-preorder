@@ -11,8 +11,9 @@ create table if not exists public.dainty_admins (
 alter table public.dainty_admins enable row level security;
 revoke all on public.dainty_admins from anon, authenticated;
 
-insert into public.dainty_admins (email)
-select lower(email) from auth.users where email is not null
+insert into public.dainty_admins (email) values
+  ('daintimport@gmail.com'),
+  ('bakindehamdalah@gmail.com')
 on conflict (email) do nothing;
 
 create or replace function public.is_dainty_admin()

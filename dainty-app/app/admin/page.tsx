@@ -387,14 +387,12 @@ export default function AdminPage() {
         localStorage.setItem('dainty_admin_selected_cat_id', selCat.id);
       }
       const catNameLower = (selCat.name || '').toLowerCase();
-      const isIphoneCat = catNameLower.includes('iphone') || (catNameLower.includes('case') && !catNameLower.includes('briefcase') && !catNameLower.includes('suitcase'));
-      const isCategoryMoq = selCat.moq_scope === 'category' || isIphoneCat;
+      void catNameLower;
+      const isCategoryMoq = selCat.moq_scope === 'category';
       const targetScope = isCategoryMoq ? 'category' : 'item';
 
       setSharedMoqScope(targetScope);
-      if (isIphoneCat) {
-        setSharedMoq('50');
-      } else if (isCategoryMoq && Number(selCat.wholesale_moq) > 0) {
+      if (isCategoryMoq && Number(selCat.wholesale_moq) > 0) {
         setSharedMoq(String(selCat.wholesale_moq));
       }
       // For per-item category: preserve user entered sharedMoq if already set
@@ -486,31 +484,7 @@ export default function AdminPage() {
         catsRes.error?.message || prodsRes.error?.message || 'Failed to load store data.'
       );
     } else {
-      const loadedCats: Category[] = (catsRes.data || []).map((c) => {
-        const n = (c.name || c.slug || '').toLowerCase();
-        if (n.includes('iphone') || (n.includes('case') && !n.includes('briefcase') && !n.includes('suitcase'))) {
-          return { ...c, wholesale_moq: 50, moq_scope: 'category' as const };
-        }
-        return c;
-      });
-
-      // Synchronize Supabase so iPhone cases category permanently holds 50 pcs MOQ
-      const iphoneCatRecord = loadedCats.find((c) => {
-        const n = (c.name || c.slug || '').toLowerCase();
-        return n.includes('iphone') || (n.includes('case') && !n.includes('briefcase') && !n.includes('suitcase'));
-      });
-      if (iphoneCatRecord) {
-        supabase
-          .from('categories')
-          .update({ wholesale_moq: 50, moq_scope: 'category' })
-          .eq('id', iphoneCatRecord.id)
-          .then(() => {
-            supabase
-              .from('products')
-              .update({ wholesale_moq: 50, min_order_qty: 50, moq_scope: 'category' })
-              .eq('category_id', iphoneCatRecord.id);
-          });
-      }
+      const loadedCats: Category[] = catsRes.data || [];
 
       setCategories(loadedCats);
       setProducts(prodsRes.data || []);
@@ -551,33 +525,6 @@ export default function AdminPage() {
   // =========================================================
   // CUSTOMER MANAGEMENT & ORDER STATUS PIPELINE HANDLERS
   // =========================================================
-  async function handlePurgePracticeOrders() {
-    if (!confirm('Are you sure you want to delete all practice/test preorders placed before today (Nov 27, 2026)?')) {
-      return;
-    }
-    try {
-      const nov27ISO = '2026-11-27T00:00:00.000Z';
-      const { error } = await (await ordersClient())
-        .from('preorders')
-        .delete()
-        .lt('created_at', nov27ISO);
-
-      if (error) {
-        console.warn('Practice purge error:', error);
-      }
-
-      const nov27Ms = new Date(nov27ISO).getTime();
-      setPreorders((prev) =>
-        prev.filter((o) => {
-          const t = o.created_at ? new Date(o.created_at).getTime() : 0;
-          return t === 0 || t >= nov27Ms;
-        })
-      );
-      setStatusMsg('Practice orders placed before today (Nov 27) have been deleted.');
-    } catch (err: any) {
-      setErrorMsg(`Could not delete practice orders: ${err?.message || 'Check database permissions'}`);
-    }
-  }
 
   async function handleMoveOrderToNextBatch(orderId: string, currentBatchName: string, method?: 'air' | 'sea') {
     const nextBatch = getNextBatchName(currentBatchName, method);
@@ -886,37 +833,6 @@ export default function AdminPage() {
 
 
 
-  async function handleResetIphoneCaseMoq50() {
-    setErrorMsg(null);
-    setStatusMsg(null);
-    const targetCat = categories.find((c) => {
-      const n = (c.name || '').toLowerCase();
-      return n.includes('iphone') || n.includes('case');
-    });
-
-    if (!targetCat) {
-      setErrorMsg('No category matching "iPhone" or "Case" found.');
-      return;
-    }
-
-    const { error: catErr } = await supabase
-      .from('categories')
-      .update({ wholesale_moq: 50, moq_scope: 'category' })
-      .eq('id', targetCat.id);
-
-    if (catErr) {
-      setErrorMsg(`Failed to update category: ${catErr.message}`);
-      return;
-    }
-
-    await supabase
-      .from('products')
-      .update({ wholesale_moq: 50, min_order_qty: 50, moq_scope: 'category' })
-      .eq('category_id', targetCat.id);
-
-    setStatusMsg(`Restored "${targetCat.name}" wholesale MOQ to 50 pieces (category bulk)!`);
-    await refreshData();
-  }
 
   async function handleAddPhotosToDraftItem(tempId: string, filesList: FileList | null) {
     if (!filesList || filesList.length === 0) return;
@@ -1016,8 +932,8 @@ export default function AdminPage() {
     const category = categories.find((item) => item.id === selectedCategoryId);
     const categoryName = category?.name || 'selected category';
     const catNameLower = categoryName.toLowerCase();
-    const isIphoneCat = catNameLower.includes('iphone') || (catNameLower.includes('case') && !catNameLower.includes('briefcase') && !catNameLower.includes('suitcase'));
-    const categoryMoq = isIphoneCat ? 50 : Number(sharedMoq || category?.wholesale_moq || 10);
+    void catNameLower;
+    const categoryMoq = Number(sharedMoq || category?.wholesale_moq || 10);
     if (!Number.isFinite(categoryMoq) || categoryMoq < 1) {
       setErrorMsg('Enter a valid category minimum of at least 1 piece.');
       return;
@@ -1201,11 +1117,11 @@ export default function AdminPage() {
 
     const selCat = categories.find((c) => c.id === selectedCategoryId);
     const catNameLower = (selCat?.name || '').toLowerCase();
-    const isIphoneCat = catNameLower.includes('iphone') || (catNameLower.includes('case') && !catNameLower.includes('briefcase') && !catNameLower.includes('suitcase'));
-    const defaultScope = isIphoneCat || selCat?.moq_scope === 'category' ? 'category' : 'item';
-    const categoryMoq = isIphoneCat ? '50' : (defaultScope === 'category' && Number(selCat?.wholesale_moq) > 0 ? String(selCat?.wholesale_moq) : '');
+    void catNameLower;
+    const defaultScope = selCat?.moq_scope === 'category' ? 'category' : 'item';
+    const categoryMoq = defaultScope === 'category' && Number(selCat?.wholesale_moq) > 0 ? String(selCat?.wholesale_moq) : '';
     const activeSharedMoq = sharedMoq.trim();
-    const defaultMoq = isIphoneCat ? '50' : (activeSharedMoq !== '' ? activeSharedMoq : (categoryMoq || '1'));
+    const defaultMoq = activeSharedMoq !== '' ? activeSharedMoq : (categoryMoq || '1');
 
     if (uploadMode === 'single_product') {
       const mainPhoto = newUploadedUrls[0];
@@ -1499,20 +1415,16 @@ export default function AdminPage() {
       const seaFee = item.estSeaShipping && item.estSeaShipping.trim() !== '' ? Number(item.estSeaShipping) : 0;
       const sizeText = item.size ? item.size.trim() : null;
       const catNameLower = (selCat?.name || '').toLowerCase();
-      const isIphoneCat = catNameLower.includes('iphone') && catNameLower.includes('case');
+      void catNameLower;
 
       const parsedItemMoq = Number(item.moq);
       const parsedSharedMoq = Number(sharedMoq);
       const parsedCatMoq = Number(selCat?.wholesale_moq);
 
-      const moqScopeVal: 'category' | 'item' = isIphoneCat
-        ? 'category'
-        : (item.moqScope || (sameForAll ? sharedMoqScope : undefined) || (selCat?.moq_scope === 'category' ? 'category' : 'item'));
+      const moqScopeVal: 'category' | 'item' = (item.moqScope || (sameForAll ? sharedMoqScope : undefined) || (selCat?.moq_scope === 'category' ? 'category' : 'item'));
 
       let moqVal = 1;
-      if (isIphoneCat && moqScopeVal === 'category') {
-        moqVal = 50;
-      } else if (sameForAll && parsedSharedMoq > 0) {
+      if (sameForAll && parsedSharedMoq > 0) {
         moqVal = parsedSharedMoq;
       } else if (parsedItemMoq > 0) {
         moqVal = parsedItemMoq;
@@ -1617,7 +1529,7 @@ export default function AdminPage() {
     const pCat = categories.find((c) => c.id === p.category_id);
     const pCatName = (pCat?.name || '').toLowerCase();
     const prodName = (p.name || p.title || '').toLowerCase();
-    const isIphoneCat = pCatName.includes('iphone') || prodName.includes('iphone') || ((pCatName.includes('case') || prodName.includes('case')) && !pCatName.includes('briefcase') && !prodName.includes('briefcase'));
+    const isIphoneCat = false as boolean; // no forced category MOQ: use what Dainty set
     const descMoq = Number((p.description || '').match(/<!--dainty_moq:(\d+(?:\.\d+)?)-->/)?.[1] || 0);
     const descScope = (p.description || '').match(/<!--dainty_moq_scope:(category|item)-->/)?.[1];
     const moqScope: 'category' | 'item' = isIphoneCat
@@ -1673,7 +1585,7 @@ export default function AdminPage() {
     const selCat = categories.find((c) => c.id === editingProduct.categoryId);
     const catNameLower = (selCat?.name || '').toLowerCase();
     const prodName = editingProduct.name.toLowerCase();
-    const isIphoneCat = catNameLower.includes('iphone') || prodName.includes('iphone') || ((catNameLower.includes('case') || prodName.includes('case')) && !catNameLower.includes('briefcase') && !prodName.includes('briefcase'));
+    const isIphoneCat = false as boolean; // no forced category MOQ: use what Dainty set
     const finalScope = isIphoneCat ? 'category' : editingProduct.moqScope;
     const moqVal = isIphoneCat
       ? 50
@@ -2133,39 +2045,33 @@ export default function AdminPage() {
             </button>
           </div>
 
-          {/* Category Chips with Edit Option */}
-          <div className="flex flex-wrap items-center gap-2">
-            {categories.map((c) => (
-              <div
-                key={c.id}
-                className={`inline-flex items-center rounded-full border text-xs font-medium transition shadow-2xs ${
-                  selectedCategoryId === c.id
-                    ? 'border-stone-900 bg-stone-900 text-white'
-                    : 'border-stone-200 bg-stone-100 text-stone-700 hover:bg-stone-200'
-                }`}
-              >
-                <button
-                  type="button"
-                  onClick={() => handleSelectCategory(c.id)}
-                  className="px-3.5 py-1.5 focus:outline-hidden"
-                >
+          {/* Category Dropdown with Edit Option */}
+          <div className="flex items-center gap-2">
+            <select
+              value={selectedCategoryId}
+              onChange={(e) => handleSelectCategory(e.target.value)}
+              className="w-full max-w-md rounded-lg border border-stone-300 bg-white px-3 py-2 text-xs font-medium text-stone-800 focus:border-stone-900 focus:outline-hidden"
+            >
+              <option value="" disabled>Select a category</option>
+              {categories.map((c) => (
+                <option key={c.id} value={c.id}>
                   {c.name} {c.wholesale_moq ? `(${c.wholesale_moq} pcs ${c.moq_scope === 'category' ? 'category total' : 'per item'})` : ''}
-                </button>
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    startEditingCategory(c);
-                  }}
-                  className={`pr-2.5 pl-1 py-1 hover:opacity-75 transition ${
-                    selectedCategoryId === c.id ? 'text-amber-300' : 'text-stone-500'
-                  }`}
-                  title={`Edit Category: ${c.name}`}
-                >
-                  <Pencil className="h-3 w-3" />
-                </button>
-              </div>
-            ))}
+                </option>
+              ))}
+            </select>
+            {selectedCategoryId && categories.some((c) => c.id === selectedCategoryId) && (
+              <button
+                type="button"
+                onClick={() => {
+                  const cat = categories.find((c) => c.id === selectedCategoryId);
+                  if (cat) startEditingCategory(cat);
+                }}
+                className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-stone-200 px-2.5 py-2 text-xs text-stone-600 hover:bg-stone-50"
+                title="Edit selected category"
+              >
+                <Pencil className="h-3 w-3" /> Edit
+              </button>
+            )}
           </div>
 
           {/* Quick Category Editor (when active) */}
@@ -2241,23 +2147,6 @@ export default function AdminPage() {
 
 {/* Store-wide MOQ removed */}
 
-          <div className="flex flex-col gap-2 rounded-lg border border-amber-200 bg-amber-50/70 p-3 sm:flex-row sm:items-center sm:justify-between shadow-2xs">
-            <div className="space-y-0.5">
-              <p className="text-xs font-bold text-amber-950 flex items-center gap-1.5">
-                iPhone Cases Wholesale Minimum (50 pcs)
-              </p>
-              <p className="text-[11px] text-amber-900 leading-snug">
-                Enforce a 50-piece minimum across all iPhone cases (category bulk: customers can pick any iPhone case designs to reach 50 pcs).
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={handleResetIphoneCaseMoq50}
-              className="shrink-0 rounded-lg bg-amber-700 px-3.5 py-1.5 text-xs font-bold text-white hover:bg-amber-800 transition shadow-2xs"
-            >
-              Reset iPhone Cases to 50 pcs MOQ
-            </button>
-          </div>
 
           {selectedCategoryId && (
             <div className="flex flex-col gap-2 rounded-lg border border-stone-200 bg-stone-50/70 p-3 sm:flex-row sm:items-center sm:justify-between">
@@ -2489,7 +2378,7 @@ export default function AdminPage() {
                       min="1"
                       value={sharedMoq}
                       onChange={(e) => handleSharedMoqChange(e.target.value)}
-                      placeholder="e.g. 5, 10 (or 50 for iPhone cases)"
+                      placeholder="e.g. 5, 10"
                       className="mt-1 w-full rounded-lg border border-amber-300 bg-amber-50/50 px-2.5 py-1.5 text-xs font-semibold"
                     />
                   </div>
@@ -3006,7 +2895,7 @@ export default function AdminPage() {
                 const pCat = categories.find((c) => c.id === p.category_id);
                 const pCatName = (pCat?.name || '').toLowerCase();
                 const prodNameLower = pTitle.toLowerCase();
-                const isIphoneCat = pCatName.includes('iphone') || prodNameLower.includes('iphone') || ((pCatName.includes('case') || prodNameLower.includes('case')) && !pCatName.includes('briefcase') && !prodNameLower.includes('briefcase'));
+                const isIphoneCat = false as boolean; // no forced category MOQ: use what Dainty set
                 const descMoq = Number((p.description || '').match(/<!--dainty_moq:(\d+(?:\.\d+)?)-->/)?.[1] || 0);
                 const descScope = (p.description || '').match(/<!--dainty_moq_scope:(category|item)-->/)?.[1];
                 const pMoqScope: 'category' | 'item' = isIphoneCat
@@ -3392,15 +3281,6 @@ export default function AdminPage() {
                 </button>
               </div>
 
-              <button
-                type="button"
-                onClick={handlePurgePracticeOrders}
-                className="inline-flex items-center gap-1 rounded-xl border border-red-200 bg-red-50 px-3 py-1.5 text-xs font-bold text-red-700 hover:bg-red-100 shadow-2xs transition active:scale-95"
-                title="Delete practice preorders placed before today (Nov 27, 2026)"
-              >
-                <Trash2 className="h-3.5 w-3.5 text-red-600" />
-                <span>Delete Practice Orders (&lt; Today)</span>
-              </button>
 
               <button
                 type="button"
