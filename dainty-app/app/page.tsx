@@ -4,6 +4,7 @@ import Link from 'next/link';
 
 import React, { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { supabase } from '../lib/supabase';
+import { fetchOrderById, saveCustomerOrder } from '../lib/orderApi';
 import { getShippingBatch } from '../lib/shippingBatches';
 import CheckoutPaymentModal, { CustomerInfo } from './components/CheckoutPaymentModal';
 import {
@@ -1384,11 +1385,7 @@ export default function StorefrontPage() {
     let active = true;
     async function checkPaymentStatus() {
       try {
-        const { data } = await supabase
-          .from('preorders')
-          .select('status, payment_date')
-          .eq('id', activeOrderId)
-          .maybeSingle();
+        const { data } = await fetchOrderById(activeOrderId as string);
         if (active && data) {
           const s = String(data.status || '').toLowerCase().trim();
           const paid = ['paid', 'ordered', 'shipped', 'waiting_for_clearance', 'ready_for_delivery', 'delivered'].includes(s) || Boolean(data.payment_date);
@@ -1400,24 +1397,14 @@ export default function StorefrontPage() {
     }
     checkPaymentStatus();
 
-    const channel = supabase
-      .channel(`cart_status_${activeOrderId}`)
-      .on(
-        'postgres_changes',
-        { event: 'UPDATE', schema: 'public', table: 'preorders', filter: `id=eq.${activeOrderId}` },
-        (payload) => {
-          if (active && payload.new) {
-            const s = String((payload.new as { status?: string }).status || '').toLowerCase().trim();
-            const paid = ['paid', 'ordered', 'shipped', 'waiting_for_clearance', 'ready_for_delivery', 'delivered'].includes(s) || Boolean((payload.new as { payment_date?: string }).payment_date);
-            setOrderPaymentConfirmed(paid);
-          }
-        }
-      )
-      .subscribe();
+    // Light polling (only while the tab is visible) so payment confirmation shows up without a reload.
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === 'visible') void checkPaymentStatus();
+    }, 60000);
 
     return () => {
       active = false;
-      supabase.removeChannel(channel);
+      window.clearInterval(timer);
     };
   }, [activeOrderId]);
   const isInitialCartLoadRef = useRef(false);
@@ -1912,7 +1899,7 @@ export default function StorefrontPage() {
     }
 
     try {
-      const { error: upsertErr } = await supabase.from('preorders').upsert([orderRecord]);
+      const { error: upsertErr } = await saveCustomerOrder(orderRecord);
       if (upsertErr) {
         console.error('Supabase preorder upsert error:', upsertErr);
       }

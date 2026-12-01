@@ -20,6 +20,7 @@ import {
   X,
 } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
+import { submitOrderPayment } from '../../lib/orderApi';
 import { uploadAndSavePaymentReceipt } from '../../lib/receiptUpload';
 import { WhatsAppIcon } from './WhatsAppIcon';
 
@@ -208,7 +209,7 @@ export default function CheckoutPaymentModal({
       };
 
       try {
-        await supabase.from('preorders').update(updateData).eq('id', orderId);
+        await submitOrderPayment(orderId, { name: updateData.customer_name, phone: updateData.customer_phone, address: updateData.customer_address });
       } catch (err) {
         console.warn('Supabase update notice:', err);
       }

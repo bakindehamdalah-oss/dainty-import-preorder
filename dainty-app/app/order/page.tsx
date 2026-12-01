@@ -3,7 +3,7 @@
 import React, { useEffect, useState, useMemo } from 'react';
 import Link from 'next/link';
 import { supabase } from '../../lib/supabase';
-import { ordersDb } from '../../lib/supabasePublic';
+import { fetchOrderById, updateOrderCustomer } from '../../lib/orderApi';
 import CheckoutPaymentModal, { CustomerInfo } from '../components/CheckoutPaymentModal';
 import { WhatsAppIcon } from '../components/WhatsAppIcon';
 import {
@@ -81,21 +81,15 @@ export default function OrderCatalogPage() {
   // Real-time status sync when admin updates payment or fulfillment
   useEffect(() => {
     if (!orderId) return;
-    const channel = supabase
-      .channel(`order_realtime_${orderId}`)
-      .on(
-        'postgres_changes',
-        { event: 'UPDATE', schema: 'public', table: 'preorders', filter: `id=eq.${orderId}` },
-        (payload) => {
-          if (payload.new) {
-            setOrder((prev) => ({ ...prev, ...(payload.new as PreorderRecord) }));
-          }
-        }
-      )
-      .subscribe();
+    // Light polling (only while the tab is visible) so status changes show without a reload.
+    const timer = window.setInterval(async () => {
+      if (document.visibilityState !== 'visible') return;
+      const { data } = await fetchOrderById(orderId);
+      if (data) setOrder((prev) => ({ ...prev, ...(data as PreorderRecord) }));
+    }, 60000);
 
     return () => {
-      supabase.removeChannel(channel);
+      window.clearInterval(timer);
     };
   }, [orderId]);
 
@@ -157,14 +151,10 @@ export default function OrderCatalogPage() {
       // 1. Try fetching from Supabase preorders table
       if (id) {
         try {
-          const { data, error } = await ordersDb
-            .from('preorders')
-            .select('*')
-            .eq('id', id)
-            .maybeSingle();
+          const { data, error } = await fetchOrderById(id);
 
           if (data && !error) {
-            setOrder(data);
+            setOrder(data as PreorderRecord);
             setEditedItems(data.items || []);
             setEditedShippingMethod(data.shipping_method || 'air');
             setEditedAdminNotes(data.admin_notes || '');
@@ -294,7 +284,7 @@ export default function OrderCatalogPage() {
       admin_notes: editedAdminNotes,
     };
 
-    const { error } = await ordersDb.from('preorders').upsert([updatedRecord]);
+    const { error } = await supabase.from('preorders').upsert([updatedRecord]);
     if (error) {
       setIsSaving(false);
       setAdminSaveError(`Could not save this order: ${error.message}`);
@@ -860,11 +850,11 @@ export default function OrderCatalogPage() {
           whatsappNumber={storeWhatsappNumber}
           onSaveOrderInfo={async (cust: CustomerInfo) => {
             try {
-              await ordersDb.from('preorders').update({
-                customer_name: cust.name,
-                customer_phone: cust.phone,
-                customer_address: cust.location || cust.address,
-              }).eq('id', order.id);
+              await updateOrderCustomer(order.id, {
+                name: cust.name,
+                phone: cust.phone,
+                address: cust.location || cust.address,
+              });
 
               setOrder((prev) =>
                 prev

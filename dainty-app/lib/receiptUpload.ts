@@ -1,4 +1,5 @@
 import { supabase } from './supabase';
+import { submitOrderPayment } from './orderApi';
 import { compressImageFile } from './imageCompressor';
 
 /**
@@ -76,28 +77,9 @@ export async function uploadAndSavePaymentReceipt(
     // 3. Save receipt to Supabase preorders table and localStorage
     const receiptTag = `<!--dainty_receipt:${uploadedUrl}-->`;
 
-    // Fetch existing admin notes if any
-    let existingNotes = '';
+    const updatedNotes = receiptTag;
     try {
-      const { data: existingOrder } = await supabase
-        .from('preorders')
-        .select('admin_notes')
-        .eq('id', orderId)
-        .maybeSingle();
-      existingNotes = existingOrder?.admin_notes || '';
-    } catch (e) {
-      // ignore
-    }
-
-    const updatedNotes = existingNotes.replace(/<!--dainty_receipt:.*?-->/g, '').trim() + '\n' + receiptTag;
-
-    const payload = {
-      status: 'awaiting_confirmation',
-      admin_notes: updatedNotes,
-    };
-
-    try {
-      const { error: updateError } = await supabase.from('preorders').update(payload).eq('id', orderId);
+      const { error: updateError } = await submitOrderPayment(orderId, null, uploadedUrl);
       if (updateError) {
         console.warn('Supabase receipt update warning:', updateError);
       }

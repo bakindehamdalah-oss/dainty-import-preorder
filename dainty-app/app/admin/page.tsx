@@ -2,7 +2,7 @@
 
 import { ChangeEvent, FormEvent, useEffect, useState, useRef } from 'react';
 import { supabase } from '../../lib/supabase';
-import { ordersDb } from '../../lib/supabasePublic';
+import { ordersClient } from '../../lib/ordersClient';
 import DashboardHome from './DashboardHome';
 import AdminSidebar, { AdminNavTarget } from './AdminSidebar';
 import { compressImageFiles } from '../../lib/imageCompressor';
@@ -419,7 +419,7 @@ export default function AdminPage() {
       const fourteenDaysAgoISO = new Date(fourteenDaysAgoMs).toISOString();
 
       try {
-        await ordersDb
+        await (await ordersClient())
           .from('preorders')
           .delete()
           .or('status.eq.unpaid,status.is.null')
@@ -431,7 +431,7 @@ export default function AdminPage() {
       // Purge practice orders placed before today (Nov 27, 2026)
       const nov27CutoffMs = new Date('2026-11-27T00:00:00.000Z').getTime();
       try {
-        await ordersDb
+        await (await ordersClient())
           .from('preorders')
           .delete()
           .lt('created_at', '2026-11-27T00:00:00.000Z');
@@ -439,7 +439,7 @@ export default function AdminPage() {
         console.warn('Auto-cleanup of practice orders before Nov 27 notice:', cleanPracticeErr);
       }
 
-      const preordersRes = await ordersDb
+      const preordersRes = await (await ordersClient())
         .from('preorders')
         .select('*')
         .order('created_at', { ascending: false })
@@ -557,7 +557,7 @@ export default function AdminPage() {
     }
     try {
       const nov27ISO = '2026-11-27T00:00:00.000Z';
-      const { error } = await ordersDb
+      const { error } = await (await ordersClient())
         .from('preorders')
         .delete()
         .lt('created_at', nov27ISO);
@@ -591,7 +591,7 @@ export default function AdminPage() {
       prev.map((o) => (o.id === orderId ? { ...o, shipping_batch: nextBatch, admin_notes: updatedNotes } : o))
     );
     try {
-      await ordersDb.from('preorders').update({ admin_notes: updatedNotes }).eq('id', orderId);
+      await (await ordersClient()).from('preorders').update({ admin_notes: updatedNotes }).eq('id', orderId);
       setStatusMsg(`Order #${orderId} moved to ${nextBatch}.`);
     } catch (err: any) {
       console.warn('Update batch error:', err);
@@ -671,7 +671,7 @@ export default function AdminPage() {
     );
 
     try {
-      await ordersDb.from('preorders').update(updatePayload).eq('id', orderId);
+      await (await ordersClient()).from('preorders').update(updatePayload).eq('id', orderId);
     } catch (err) {
       console.warn('Supabase preorders update notice:', err);
     }
@@ -704,7 +704,7 @@ export default function AdminPage() {
     );
 
     try {
-      const { error } = await ordersDb.from('preorders').update(fullPayload).eq('id', orderId);
+      const { error } = await (await ordersClient()).from('preorders').update(fullPayload).eq('id', orderId);
       if (error) {
         console.warn('Supabase update order status error:', error);
         if (originalOrder) setPreorders((prev) => prev.map((o) => o.id === orderId ? originalOrder : o));

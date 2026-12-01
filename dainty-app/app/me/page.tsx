@@ -4,6 +4,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { supabase } from '../../lib/supabase';
+import { fetchOrdersByIds, findOrders } from '../../lib/orderApi';
 import { WhatsAppIcon } from '../components/WhatsAppIcon';
 import {
   AlertCircle,
@@ -210,11 +211,7 @@ export default function MePage() {
       // Fetch live updates from Supabase
       if (allIds.length > 0) {
         try {
-          const { data: dbOrders } = await supabase
-            .from('preorders')
-            .select('*')
-            .in('id', allIds)
-            .order('created_at', { ascending: false });
+          const dbOrders = await fetchOrdersByIds(allIds);
 
           if (dbOrders && dbOrders.length > 0) {
             dbOrders.forEach((o) => {
@@ -254,31 +251,9 @@ export default function MePage() {
       // Search Supabase
       let matches: Preorder[] = [];
 
-      // A. Try exact or partial Order ID match
-      const { data: byId } = await supabase
-        .from('preorders')
-        .select('*')
-        .ilike('id', `%${query.replace(/^#/, '')}%`);
-
-      if (byId && byId.length > 0) {
-        matches = [...matches, ...(byId as Preorder[])];
-      }
-
-      // B. Try Phone number match
-      if (cleanDigits.length >= 7) {
-        const { data: byPhone } = await supabase
-          .from('preorders')
-          .select('*')
-          .ilike('customer_phone', `%${cleanDigits.slice(-8)}%`);
-
-        if (byPhone && byPhone.length > 0) {
-          byPhone.forEach((item) => {
-            if (!matches.some((m) => m.id === item.id)) {
-              matches.push(item as Preorder);
-            }
-          });
-        }
-      }
+      // Exact order number, or full WhatsApp number
+      matches = (await findOrders(query)) as Preorder[];
+      void cleanDigits;
 
       if (matches.length > 0) {
         // Save to this device's localStorage

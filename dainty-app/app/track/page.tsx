@@ -3,6 +3,7 @@
 import React, { FormEvent, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { supabase } from '../../lib/supabase';
+import { fetchOrderById } from '../../lib/orderApi';
 import { AlertCircle, AlertTriangle, Download, FileText, Upload, ArrowLeft, Calendar, CheckCircle2, Clock, ExternalLink, Grid, Home, Maximize2, MessageCircle, Package, PackagePlus, Plane, Search, Share2, Ship, ShoppingBag, Sparkles, Star, Truck, User, X, XCircle } from 'lucide-react';
 import ReviewModal from '../components/ReviewModal';
 import { uploadAndSavePaymentReceipt } from '../../lib/receiptUpload';
@@ -127,7 +128,7 @@ export default function TrackOrderPage() {
     setErrorMsg(null);
     setOrder(null);
     try {
-      const { data, error } = await supabase.from('preorders').select('*').eq('id', id).maybeSingle();
+      const { data, error } = await fetchOrderById(id);
       if (error) throw error;
       if (data) {
         setOrder(data as Preorder);
