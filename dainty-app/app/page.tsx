@@ -1597,8 +1597,33 @@ export default function StorefrontPage() {
   }, [categories]);
 
   // Filter products by category and search
+  // Random shop order: reshuffled on every visit, stable while the customer browses
+  const [shuffleSeed, setShuffleSeed] = useState<number>(0);
+  useEffect(() => {
+    const timer = setTimeout(() => setShuffleSeed(Math.floor(Math.random() * 2147483646) + 1), 0);
+    return () => clearTimeout(timer);
+  }, []);
+  const shuffledProducts = useMemo(() => {
+    const score = (id: string) => {
+      let h = shuffleSeed ^ 2166136261;
+      const key = String(id || '');
+      for (let i = 0; i < key.length; i++) {
+        h ^= key.charCodeAt(i);
+        h = Math.imul(h, 16777619);
+      }
+      h ^= h >>> 15;
+      h = Math.imul(h, 2246822507);
+      h ^= h >>> 13;
+      return h >>> 0;
+    };
+    return products
+      .map((p) => ({ p, k: score(p.id) }))
+      .sort((a, b) => a.k - b.k)
+      .map((x) => x.p);
+  }, [products, shuffleSeed]);
+
   const filteredProducts = useMemo(() => {
-    return products.filter((p) => {
+    return shuffledProducts.filter((p) => {
       const matchCat = selectedCategory === 'all' || p.category_id === selectedCategory;
       if (!matchCat) return false;
       if (!deferredSearchQuery.trim()) return true;
@@ -1611,7 +1636,7 @@ export default function StorefrontPage() {
 
       return title.includes(q) || desc.includes(q) || sizeStr.includes(q) || colorStr.includes(q);
     });
-  }, [products, selectedCategory, deferredSearchQuery]);
+  }, [shuffledProducts, selectedCategory, deferredSearchQuery]);
 
   // Zero-cost bandwidth optimization: lazy pagination
   const [visibleProductCount, setVisibleProductCount] = useState<number>(32);

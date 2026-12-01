@@ -442,6 +442,10 @@ export default function AdminPage() {
         .select('*')
         .order('created_at', { ascending: false })
         .limit(100);
+      if (preordersRes.error) {
+        console.error('Could not load orders for the dashboard:', preordersRes.error);
+        setErrorMsg(`Orders could not be loaded: ${preordersRes.error.message}`);
+      }
       if (preordersRes.data) {
         // Exclude practice orders placed before today (Nov 27, 2026) and unpaid orders older than 14 days
         const activeOrders = preordersRes.data.filter((order) => {
