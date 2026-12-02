@@ -39,6 +39,7 @@ import {
   getReviewKey,
   ProductReview,
 } from '../../lib/reviews';
+import { shopThumbProps } from '../../lib/shopImage';
 
 type OrderItem = {
   productId: string;
@@ -753,7 +754,7 @@ export default function MePage() {
                                 <>
                                   {/* eslint-disable-next-line @next/next/no-img-element */}
                                   <img
-                                    src={item.selectedImage}
+                                    {...shopThumbProps(item.selectedImage)}
                                     alt={item.title}
                                     loading="lazy"
                                     decoding="async"

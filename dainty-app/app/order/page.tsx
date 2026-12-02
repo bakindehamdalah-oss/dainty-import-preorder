@@ -25,6 +25,7 @@ import {
   Truck,
   X,
 } from 'lucide-react';
+import { shopThumbProps } from '../../lib/shopImage';
 
 export type OrderItem = {
   productId: string;
@@ -620,7 +621,7 @@ export default function OrderCatalogPage() {
                           <>
                             {/* eslint-disable-next-line @next/next/no-img-element */}
                             <img
-                              src={item.selectedImage}
+                              {...shopThumbProps(item.selectedImage)}
                               alt={item.title}
                               loading="lazy"
                               decoding="async"

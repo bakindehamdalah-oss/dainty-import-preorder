@@ -34,6 +34,7 @@ import {
   User,
   X,
 } from 'lucide-react';
+import { shopThumbProps } from '../lib/shopImage';
 
 type StoreSettings = {
   id: number;
@@ -311,7 +312,7 @@ function MatrixOrderModal({
           <div className="flex items-center gap-3 min-w-0">
             {product.image_url ? (
               <img
-                src={product.image_url}
+                {...shopThumbProps(product.image_url)}
                 alt={productTitle}
                 onClick={() => onZoomImage(product.image_url!)}
                 className="h-11 w-11 shrink-0 rounded-lg border border-stone-200 bg-white object-contain cursor-pointer"
@@ -983,7 +984,7 @@ const ProductCard = React.memo(function ProductCard({
         <div className="relative aspect-square w-full overflow-hidden bg-stone-50 flex items-center justify-center p-2 sm:p-3 group/img">
           {activeImage ? (
             <img
-              src={activeImage}
+              {...shopThumbProps(activeImage)}
               alt={productTitle}
               onClick={() => onZoomImage(activeImage)}
               className="max-h-full max-w-full object-contain cursor-pointer transition-transform duration-300 group-hover:scale-105"
@@ -1087,7 +1088,7 @@ decoding="async"
                   activeImage === img ? 'border-[#fa9d26] ring-2 ring-[#fa9d26]/20' : 'border-stone-200 opacity-70 hover:opacity-100'
                 }`}
               >
-                <img src={img} alt={`Angle ${idx + 1}`} loading="lazy" decoding="async" className="h-full w-full object-contain" />
+                <img {...shopThumbProps(img)} alt={`Angle ${idx + 1}`} loading="lazy" decoding="async" className="h-full w-full object-contain" />
               </button>
             ))}
           </div>
@@ -2219,7 +2220,7 @@ export default function StorefrontPage() {
                     <div className="relative aspect-4/3 w-full overflow-hidden bg-stone-100">
                       {imgUrl ? (
                         <img
-                          src={imgUrl}
+                          {...shopThumbProps(imgUrl)}
                           alt={c.name}
                           className="h-full w-full object-cover transition duration-300 group-hover:scale-105"
                           loading="lazy"
@@ -2707,7 +2708,7 @@ decoding="async"
                 >
                   {item.selectedImage ? (
                     <img
-                      src={item.selectedImage}
+                      {...shopThumbProps(item.selectedImage)}
                       alt={item.product.name || 'Item'}
                       loading="lazy"
                       decoding="async"

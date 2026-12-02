@@ -8,6 +8,7 @@ import {
   ProductReview,
   saveProductReview,
 } from '../../lib/reviews';
+import { shopThumbProps } from '../../lib/shopImage';
 
 type ReviewModalProps = {
   isOpen: boolean;
@@ -173,7 +174,7 @@ export default function ReviewModal({
             {selectedImage ? (
               // eslint-disable-next-line @next/next/no-img-element
               <img
-                src={selectedImage}
+                {...shopThumbProps(selectedImage)}
                 alt={productTitle}
                 className="h-full w-full object-cover"
               />
