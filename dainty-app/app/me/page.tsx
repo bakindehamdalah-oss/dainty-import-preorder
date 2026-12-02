@@ -40,6 +40,7 @@ import {
   ProductReview,
 } from '../../lib/reviews';
 import { shopThumbProps } from '../../lib/shopImage';
+import MyWishlist from './MyWishlist';
 
 type OrderItem = {
   productId: string;
@@ -568,6 +569,8 @@ export default function MePage() {
             </div>
           </div>
         </section>
+
+        <MyWishlist />
 
         {/* Sync / Switch Phones Lookup Box */}
         <section className="rounded-2xl border border-stone-200 bg-white p-4 shadow-xs">

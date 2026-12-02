@@ -5,6 +5,7 @@ import { supabase } from '../../lib/supabase';
 import { ordersClient } from '../../lib/ordersClient';
 import DashboardHome from './DashboardHome';
 import AdminSidebar, { AdminNavTarget } from './AdminSidebar';
+import AdminWishlists from './AdminWishlists';
 import { compressImageFiles } from '../../lib/imageCompressor';
 import { getShippingBatch, getNextBatchName } from '../../lib/shippingBatches';
 import { Session } from '@supabase/supabase-js';
@@ -274,10 +275,10 @@ export default function AdminPage() {
   const [editingCategory, setEditingCategory] = useState<EditCategoryState | null>(null);
   const [preorders, setPreorders] = useState<PreorderAdminRecord[]>([]);
   const [customers, setCustomers] = useState<Customer[]>([]);
-  const [adminActiveTab, setAdminActiveTab] = useState<'home' | 'upload' | 'published' | 'inventory'>(() => {
+  const [adminActiveTab, setAdminActiveTab] = useState<'home' | 'upload' | 'published' | 'inventory' | 'wishlists'>(() => {
     if (typeof window !== 'undefined') {
       const tabParam = new URLSearchParams(window.location.search).get('tab');
-      if (tabParam === 'home' || tabParam === 'upload' || tabParam === 'published' || tabParam === 'inventory') {
+      if (tabParam === 'home' || tabParam === 'upload' || tabParam === 'published' || tabParam === 'inventory' || tabParam === 'wishlists') {
         return tabParam;
       }
     }
@@ -290,6 +291,7 @@ export default function AdminPage() {
       if (tabParam === 'upload') return 'add-product';
       if (tabParam === 'published') return 'products';
       if (tabParam === 'inventory') return 'orders';
+      if (tabParam === 'wishlists') return 'wishlists';
     }
     return 'home';
   });
@@ -1905,8 +1907,9 @@ export default function AdminPage() {
 
   function navigateDashboard(target: AdminNavTarget) {
     setNavTarget(target);
-    const tab: 'home' | 'upload' | 'published' | 'inventory' =
+    const tab: 'home' | 'upload' | 'published' | 'inventory' | 'wishlists' =
       target === 'home' ? 'home'
+      : target === 'wishlists' ? 'wishlists'
       : target === 'products' ? 'published'
       : target === 'add-product' || target === 'categories' ? 'upload'
       : 'inventory';
@@ -1963,6 +1966,7 @@ export default function AdminPage() {
                 'add-product': 'Add Product',
                 categories: 'Product Categories',
                 customers: 'Customers',
+                wishlists: 'Wishlists',
               } as Record<AdminNavTarget, string>)[navTarget]}
             </h1>
           </div>
@@ -2029,6 +2033,8 @@ export default function AdminPage() {
             onAddProduct={() => navigateDashboard('add-product')}
           />
         )}
+
+        {adminActiveTab === 'wishlists' && <AdminWishlists />}
 
         {/* TAB 1: UPLOAD PRODUCTS */}
         {adminActiveTab === 'upload' && (

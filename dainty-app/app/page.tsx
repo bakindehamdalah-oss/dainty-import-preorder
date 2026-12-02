@@ -35,6 +35,7 @@ import {
   X,
 } from 'lucide-react';
 import { shopThumbProps } from '../lib/shopImage';
+import WishlistHeart from './components/WishlistHeart';
 
 type StoreSettings = {
   id: number;
@@ -346,13 +347,16 @@ function MatrixOrderModal({
             </div>
           </div>
 
-          <button
-            type="button"
-            onClick={onClose}
-            className="rounded-lg p-1.5 text-stone-400 hover:bg-stone-200 hover:text-stone-700 transition"
-          >
-            <X className="h-5 w-5" />
-          </button>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <WishlistHeart productId={product.id} size="sm" />
+            <button
+              type="button"
+              onClick={onClose}
+              className="rounded-lg p-1.5 text-stone-400 hover:bg-stone-200 hover:text-stone-700 transition"
+            >
+              <X className="h-5 w-5" />
+            </button>
+          </div>
         </div>
 
         {/* Scope Notice Banner */}
@@ -1030,7 +1034,7 @@ decoding="async"
                 <ChevronRight className="h-4 w-4 sm:h-5 sm:w-5" />
               </button>
 
-              <span className="absolute top-2 right-2 rounded-full bg-stone-900/80 px-2 py-0.5 text-[9px] sm:text-[10px] font-bold text-white shadow-xs backdrop-blur-xs z-10">
+              <span className="absolute bottom-2 left-2 rounded-full bg-stone-900/80 px-2 py-0.5 text-[9px] sm:text-[10px] font-bold text-white shadow-xs backdrop-blur-xs z-10">
                 {Math.max(1, allImages.indexOf(displayActiveImage) + 1)} / {allImages.length}
               </span>
             </>
@@ -1050,6 +1054,8 @@ decoding="async"
               <span className="hidden sm:inline">Zoom</span>
             </button>
           )}
+
+          <WishlistHeart productId={product.id} className="absolute top-2 right-2 z-20" />
 
           {/* Product Badges (Temu style tag) */}
           <div className="absolute top-2 left-2 flex flex-col gap-1 items-start z-10">
@@ -1284,6 +1290,7 @@ export default function StorefrontPage() {
   const [mode, setMode] = useState<'retail' | 'wholesale'>('retail');
   const [shippingMethod, setShippingMethod] = useState<'air' | 'sea'>('air');
   const [selectedCategory, setSelectedCategory] = useState<string>('all');
+  const [focusProductId, setFocusProductId] = useState<string | null>(null);
   const [isCategoriesOnlyView, setIsCategoriesOnlyView] = useState<boolean>(false);
 
   const selectedCategoryName = useMemo(() => {
@@ -1477,6 +1484,10 @@ export default function StorefrontPage() {
     if (urlParams.get('request') === '1') {
       setIsRequestModalOpen(true);
     }
+    const productParam = urlParams.get('product');
+    if (productParam && products.some((p) => p.id === productParam)) {
+      setFocusProductId(productParam);
+    }
     const orderParam = urlParams.get('order') || urlParams.get('cart');
 
     if (orderParam) {
@@ -1624,6 +1635,10 @@ export default function StorefrontPage() {
   }, [products, shuffleSeed]);
 
   const filteredProducts = useMemo(() => {
+    if (focusProductId) {
+      const focused = shuffledProducts.filter((p) => p.id === focusProductId);
+      if (focused.length > 0) return focused;
+    }
     return shuffledProducts.filter((p) => {
       const matchCat = selectedCategory === 'all' || p.category_id === selectedCategory;
       if (!matchCat) return false;
@@ -1637,7 +1652,12 @@ export default function StorefrontPage() {
 
       return title.includes(q) || desc.includes(q) || sizeStr.includes(q) || colorStr.includes(q);
     });
-  }, [shuffledProducts, selectedCategory, deferredSearchQuery]);
+  }, [shuffledProducts, selectedCategory, deferredSearchQuery, focusProductId]);
+
+  // Leave the single saved-item view as soon as the customer searches or picks a category
+  useEffect(() => {
+    setFocusProductId(null);
+  }, [selectedCategory, searchQuery, isCategoriesOnlyView]);
 
   // Zero-cost bandwidth optimization: lazy pagination
   const [visibleProductCount, setVisibleProductCount] = useState<number>(32);
@@ -2521,6 +2541,25 @@ decoding="async"
           </div>
         ) : (
           <>
+            {focusProductId && filteredProducts.length === 1 && filteredProducts[0].id === focusProductId && (
+              <div className="mb-3 flex items-center justify-between gap-2 rounded-xl border border-amber-200 bg-amber-50/70 px-3 py-2 text-xs">
+                <span className="font-semibold text-stone-700">Showing an item from your wishlist</span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setFocusProductId(null);
+                    if (typeof window !== 'undefined') {
+                      const url = new URL(window.location.href);
+                      url.searchParams.delete('product');
+                      window.history.replaceState(null, '', url.toString());
+                    }
+                  }}
+                  className="rounded-lg bg-[#fa9d26] px-2.5 py-1 font-bold text-white hover:bg-[#e68c1d]"
+                >
+                  Show all products
+                </button>
+              </div>
+            )}
             <div className="grid grid-cols-2 gap-2.5 sm:gap-4 sm:grid-cols-3 lg:grid-cols-4">
               {visibleProducts.map((product) => (
                 <ProductCard

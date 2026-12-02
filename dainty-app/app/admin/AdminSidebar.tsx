@@ -1,7 +1,7 @@
 'use client';
 
 import { useState } from 'react';
-import { ChevronDown, ExternalLink, Home, LogOut, PieChart, ShoppingBag, User, X } from 'lucide-react';
+import { ChevronDown, ExternalLink, Heart, Home, LogOut, PieChart, ShoppingBag, User, X } from 'lucide-react';
 
 export type AdminNavTarget =
   | 'home'
@@ -10,7 +10,8 @@ export type AdminNavTarget =
   | 'products'
   | 'add-product'
   | 'categories'
-  | 'customers';
+  | 'customers'
+  | 'wishlists';
 
 export default function AdminSidebar({
   open,
@@ -126,6 +127,11 @@ export default function AdminSidebar({
           <button type="button" onClick={() => go('customers')} className={topItem(active === 'customers')}>
             <span className={iconBox(active === 'customers')}><User className="h-5 w-5" /></span>
             Customer
+          </button>
+
+          <button type="button" onClick={() => go('wishlists')} className={topItem(active === 'wishlists')}>
+            <span className={iconBox(active === 'wishlists')}><Heart className="h-5 w-5" /></span>
+            Wishlists
           </button>
         </nav>
 
