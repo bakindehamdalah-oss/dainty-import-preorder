@@ -12,10 +12,10 @@ alter table public.dainty_admins enable row level security;
 revoke all on public.dainty_admins from anon, authenticated;
 
 insert into public.dainty_admins (email) values
-  ('dantyimport@gmail.com'),
+  ('daintyimport@gmail.com'),
   ('bakindehamdalah@gmail.com')
 on conflict (email) do nothing;
-delete from public.dainty_admins where email = 'daintimport@gmail.com';
+delete from public.dainty_admins where email in ('daintimport@gmail.com', 'dantyimport@gmail.com');
 
 create or replace function public.is_dainty_admin()
 returns boolean
