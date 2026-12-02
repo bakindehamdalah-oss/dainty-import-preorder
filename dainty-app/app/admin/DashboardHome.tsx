@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useMemo, useState } from 'react';
+import VisitorsPanel from './VisitorsPanel';
 import { ArrowRight, ChevronDown, CreditCard, Package, ShoppingBag, Users } from 'lucide-react';
 
 type DashOrder = {
@@ -254,6 +255,8 @@ export default function DashboardHome({
           </div>
         ))}
       </section>
+
+      <VisitorsPanel range={range} />
 
       <div className="grid gap-4 lg:grid-cols-3">
         <section className="rounded-2xl border border-stone-200 bg-white lg:col-span-2">

@@ -1,6 +1,7 @@
 import type { Metadata, Viewport } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
 import "./globals.css";
+import VisitTracker from "./components/VisitTracker";
 
 const geistSans = Geist({
   variable: "--font-geist-sans",
@@ -73,6 +74,7 @@ export default function RootLayout({
     >
       <body className="min-h-full w-full max-w-full overflow-x-hidden flex flex-col bg-stone-50 text-stone-900">
         {children}
+        <VisitTracker />
       </body>
     </html>
   );
