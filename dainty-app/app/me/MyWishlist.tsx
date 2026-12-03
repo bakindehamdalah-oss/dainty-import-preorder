@@ -45,7 +45,7 @@ function hasVariants(p: WishProduct) {
 
 export default function MyWishlist() {
   const router = useRouter();
-  const { ready, linked, name, phoneHint, items } = useWishlist();
+  const { ready, linked, verified, items } = useWishlist();
   const [products, setProducts] = useState<Record<string, WishProduct>>({});
   const [loadedIds, setLoadedIds] = useState<string>('');
   const [linkUrl, setLinkUrl] = useState<string | null>(null);
@@ -102,65 +102,72 @@ export default function MyWishlist() {
   }
 
   return (
-    <section id="wishlist" className="rounded-2xl border border-stone-200 bg-white p-4 shadow-xs">
-      <div className="flex items-center justify-between gap-2">
-        <h2 className="flex items-center gap-1.5 text-sm font-extrabold text-stone-900">
-          <Heart className="h-4 w-4 fill-[#fa9d26] text-[#fa9d26]" />
-          My Wishlist
-          {linked && <span className="rounded-full bg-[#fa9d26]/10 px-2 py-0.5 text-[11px] font-bold text-[#b86200]">{items.length} saved</span>}
-        </h2>
-        {linked && name && (
-          <span className="truncate text-[11px] text-stone-500">
-            {name} {phoneHint ? `· ${phoneHint}` : ''}
-          </span>
+    <section id="wishlist" className="space-y-4">
+      <div>
+        <h2 className="text-xl font-bold tracking-tight text-stone-900">My Wishlist</h2>
+        {linked && (
+          <p className="text-sm text-stone-500">
+            {items.length} saved {items.length === 1 ? 'product' : 'products'}
+          </p>
         )}
       </div>
 
       {!ready ? (
         <div className="py-6 text-center text-xs text-stone-500">Loading your wishlist…</div>
       ) : !linked ? (
-        <div className="mt-3 rounded-xl border border-dashed border-stone-300 p-5 text-center">
-          <p className="text-xs text-stone-600">
-            Tap the heart on any product to save it here, or create your wishlist now.
+        <div className="rounded-2xl border border-dashed border-stone-300 bg-white p-8 text-center">
+          <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-orange-50 text-[#fa9d26]">
+            <Heart className="h-6 w-6" />
+          </div>
+          <h3 className="mt-3 text-base font-bold text-stone-900">Your wishlist is waiting.</h3>
+          <p className="mx-auto mt-1 max-w-xs text-sm text-stone-500">
+            Browse our store and save products you&apos;d love to purchase later.
           </p>
-          <div className="mt-3 flex flex-wrap justify-center gap-2">
+          <div className="mt-4 flex flex-wrap justify-center gap-2">
+            <Link
+              href="/"
+              className="inline-flex items-center gap-1.5 rounded-xl bg-[#fa9d26] px-4 py-2 text-xs font-bold text-white hover:bg-[#e68c1d]"
+            >
+              <ShoppingBag className="h-3.5 w-3.5" /> Explore Products
+            </Link>
             <button
               type="button"
               onClick={openWishlistSignup}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-[#fa9d26] px-4 py-2 text-xs font-bold text-white hover:bg-[#e68c1d]"
+              className="inline-flex items-center gap-1.5 rounded-xl border border-stone-200 bg-white px-4 py-2 text-xs font-bold text-stone-800 hover:border-[#fa9d26]"
             >
-              <Heart className="h-3.5 w-3.5" /> Create Wishlist
+              <Heart className="h-3.5 w-3.5 text-[#fa9d26]" /> Create Wishlist
             </button>
           </div>
           <p className="mx-auto mt-3 max-w-xs text-[11px] text-stone-500">
-            Saved items on another phone? Open My Wishlist on that phone and tap &ldquo;Open on another device&rdquo;.
+            Ordered before? Go to Overview and confirm your number to bring back your saved items.
           </p>
         </div>
       ) : items.length === 0 ? (
-        <div className="mt-3 rounded-xl border border-dashed border-stone-300 p-6 text-center">
-          <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-amber-50 text-[#fa9d26]">
+        <div className="rounded-2xl border border-dashed border-stone-300 bg-white p-8 text-center">
+          <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-orange-50 text-[#fa9d26]">
             <Heart className="h-6 w-6" />
           </div>
-          <p className="mx-auto mt-3 max-w-xs text-xs text-stone-600">
-            Your wishlist is currently empty. Browse our catalogue and save products you&apos;d love to purchase later.
+          <h3 className="mt-3 text-base font-bold text-stone-900">Your wishlist is waiting.</h3>
+          <p className="mx-auto mt-1 max-w-xs text-sm text-stone-500">
+            Browse our store and save products you&apos;d love to purchase later.
           </p>
           <Link
             href="/"
-            className="mt-3 inline-flex items-center gap-1.5 rounded-xl bg-[#fa9d26] px-4 py-2 text-xs font-bold text-white hover:bg-[#e68c1d]"
+            className="mt-4 inline-flex items-center gap-1.5 rounded-xl bg-[#fa9d26] px-4 py-2 text-xs font-bold text-white hover:bg-[#e68c1d]"
           >
-            <ShoppingBag className="h-3.5 w-3.5" /> Go to Shop
+            <ShoppingBag className="h-3.5 w-3.5" /> Explore Products
           </Link>
         </div>
       ) : (
-        <div className="mt-3 grid grid-cols-2 gap-2.5 sm:grid-cols-3">
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-4">
           {items.map((entry) => {
             const p = products[entry.product_id];
             const missing = !loadingProducts && !p;
             const unavailable = missing || (p && p.is_active === false);
             const title = p ? p.name || p.title || 'Product' : missing ? 'No longer available' : 'Loading…';
             return (
-              <div key={entry.product_id} className="flex flex-col overflow-hidden rounded-xl border border-stone-200 bg-white">
-                <div className="relative aspect-square w-full bg-stone-50 p-2">
+              <div key={entry.product_id} className="flex flex-col overflow-hidden rounded-2xl border border-stone-200/80 bg-white transition hover:border-[#fa9d26]/40">
+                <div className="relative aspect-square w-full border-b border-stone-100 bg-white p-2">
                   {p?.image_url ? (
                     // eslint-disable-next-line @next/next/no-img-element
                     <img
@@ -185,7 +192,7 @@ export default function MyWishlist() {
                     <Trash2 className="h-3.5 w-3.5" />
                   </button>
                 </div>
-                <div className="flex flex-1 flex-col gap-1 p-2">
+                <div className="flex flex-1 flex-col gap-1 p-2.5">
                   <p className="line-clamp-2 text-[12px] font-semibold leading-snug text-stone-900">{title}</p>
                   {p && <p className="text-sm font-extrabold text-[#b86200]">₦{Number(p.retail_price || 0).toLocaleString()}</p>}
                   <span
@@ -229,9 +236,9 @@ export default function MyWishlist() {
       )}
 
       {linked && (
-        <div className="mt-3 border-t border-stone-100 pt-3">
+        <div className="rounded-2xl border border-stone-200/80 bg-white p-4">
           {linkUrl ? (
-            <div className="space-y-2 rounded-xl bg-amber-50/70 p-3">
+            <div className="space-y-2">
               <p className="text-[11px] text-stone-700">
                 Open this link on your other phone within 30 minutes. It works once. Don&apos;t share it with anyone else.
               </p>
@@ -264,7 +271,10 @@ export default function MyWishlist() {
               <button
                 type="button"
                 onClick={() => {
-                  if (window.confirm('Sign out of your wishlist on this phone? If this is the only phone with your wishlist, you will not be able to get these saved items back. To keep them, first use "Open on another device".')) {
+                  const msg = verified
+                    ? 'Sign out on this phone? You can come back any time by confirming your phone number with one of your order numbers.'
+                    : 'Sign out of your wishlist on this phone? If this is the only phone with your wishlist, you will not be able to get these saved items back. To keep them, first use "Open on another device".';
+                  if (window.confirm(msg)) {
                     void forgetWishlistDevice();
                   }
                 }}

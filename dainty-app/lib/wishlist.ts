@@ -16,6 +16,10 @@ export type WishlistState = {
   linked: boolean;
   name: string | null;
   phoneHint: string | null;
+  phoneMasked: string | null;
+  location: string | null;
+  email: string | null;
+  verified: boolean;
   items: WishlistEntry[];
   ids: Set<string>;
   signupOpen: boolean;
@@ -29,6 +33,10 @@ let state: WishlistState = {
   linked: false,
   name: null,
   phoneHint: null,
+  phoneMasked: null,
+  location: null,
+  email: null,
+  verified: false,
   items: [],
   ids: new Set(),
   signupOpen: false,
@@ -45,7 +53,7 @@ function emit(patch: Partial<WishlistState>) {
   state = { ...state, ...patch };
   if (patch.items) state.ids = new Set(patch.items.map((i) => i.product_id));
   listeners.forEach((l) => l());
-  if (patch.items || patch.linked !== undefined || patch.name !== undefined) saveCache();
+  if (patch.items || patch.linked !== undefined || patch.name !== undefined || patch.location !== undefined) saveCache();
 }
 
 function saveCache() {
@@ -56,7 +64,14 @@ function saveCache() {
     }
     localStorage.setItem(
       CACHE_KEY,
-      JSON.stringify({ name: state.name, phoneHint: state.phoneHint, items: state.items })
+      JSON.stringify({
+        name: state.name,
+        phoneHint: state.phoneHint,
+        phoneMasked: state.phoneMasked,
+        location: state.location,
+        verified: state.verified,
+        items: state.items,
+      })
     );
   } catch {}
 }
@@ -86,13 +101,31 @@ export function showWishlistToast(message: string, tone: 'added' | 'removed' | '
   toastTimer = setTimeout(() => emit({ toast: null }), 2400);
 }
 
-type MeResponse = { name: string; phone_hint: string; items: WishlistEntry[] } | null;
+type MeResponse = {
+  name: string;
+  phone_hint: string;
+  phone_masked?: string;
+  location?: string | null;
+  email?: string | null;
+  verified?: boolean;
+  items: WishlistEntry[];
+} | null;
 
 function applyMe(me: MeResponse) {
   if (!me) {
-    emit({ linked: false, name: null, phoneHint: null, items: [], ready: true });
+    emit({ linked: false, name: null, phoneHint: null, phoneMasked: null, location: null, email: null, verified: false, items: [], ready: true });
   } else {
-    emit({ linked: true, name: me.name, phoneHint: me.phone_hint, items: me.items || [], ready: true });
+    emit({
+      linked: true,
+      name: me.name,
+      phoneHint: me.phone_hint,
+      phoneMasked: me.phone_masked || me.phone_hint || null,
+      location: me.location ?? null,
+      email: me.email ?? null,
+      verified: !!me.verified,
+      items: me.items || [],
+      ready: true,
+    });
   }
 }
 
@@ -105,7 +138,15 @@ export async function initWishlist() {
     const raw = localStorage.getItem(CACHE_KEY);
     if (raw && localStorage.getItem(TOKEN_KEY)) {
       const c = JSON.parse(raw);
-      emit({ linked: true, name: c.name || null, phoneHint: c.phoneHint || null, items: Array.isArray(c.items) ? c.items : [] });
+      emit({
+        linked: true,
+        name: c.name || null,
+        phoneHint: c.phoneHint || null,
+        phoneMasked: c.phoneMasked || c.phoneHint || null,
+        location: c.location || null,
+        verified: !!c.verified,
+        items: Array.isArray(c.items) ? c.items : [],
+      });
     }
   } catch {}
 
@@ -175,7 +216,7 @@ async function setSaved(productId: string, save: boolean) {
   }
 }
 
-export async function registerWishlist(input: { name: string; phone: string; email?: string }) {
+export async function registerWishlist(input: { name: string; phone: string; email?: string; location?: string }) {
   const token = getToken(true);
   if (!token) throw new Error('Your browser is blocking storage, so the wishlist cannot be saved on this device.');
   const { error } = await supabase.rpc('wishlist_register', {
@@ -189,8 +230,17 @@ export async function registerWishlist(input: { name: string; phone: string; ema
     if (/invalid_phone/.test(m)) throw new Error('Please enter a valid Nigerian phone number, e.g. 0803 123 4567.');
     if (/invalid_name/.test(m)) throw new Error('Please enter your full name.');
     if (/invalid_email/.test(m)) throw new Error('That email address doesn\'t look right. You can also leave it empty.');
+    if (/phone_locked/.test(m)) throw new Error('This device is already verified with a different number.');
     if (isMissingSetup(error)) throw new Error('Wishlist is not available yet. Please try again later.');
     throw new Error('Something went wrong. Please try again.');
+  }
+  if (input.location && input.location.trim()) {
+    await supabase.rpc('account_update_profile', {
+      p_token: token,
+      p_name: input.name,
+      p_location: input.location.trim(),
+      p_email: input.email || null,
+    });
   }
   const pending = state.pendingProductId;
   emit({ signupOpen: false, pendingProductId: null });
@@ -233,7 +283,60 @@ export async function forgetWishlistDevice() {
     localStorage.removeItem(TOKEN_KEY);
     localStorage.removeItem(CACHE_KEY);
   } catch {}
-  emit({ linked: false, name: null, phoneHint: null, items: [] });
+  emit({ linked: false, name: null, phoneHint: null, phoneMasked: null, location: null, email: null, verified: false, items: [] });
+}
+
+/** Prove a phone number with one of its order numbers. Links this device to that customer. */
+export async function verifyWithOrder(phone: string, orderId: string) {
+  const token = getToken(true);
+  if (!token) throw new Error('Your browser is blocking storage, so we cannot remember you on this device.');
+  const { data, error } = await supabase.rpc('account_verify_order', {
+    p_token: token,
+    p_phone: phone,
+    p_order_id: orderId,
+  });
+  if (error) {
+    const m = error.message || '';
+    if (/invalid_phone/.test(m)) throw new Error('Please enter a valid Nigerian phone number, e.g. 0803 123 4567.');
+    if (/too_many_attempts/.test(m)) throw new Error('Too many tries. Please wait an hour or chat with us on WhatsApp.');
+    if (isMissingSetup(error)) throw new Error('This is not available yet. Please try again later.');
+    throw new Error('Something went wrong. Please try again.');
+  }
+  const res = data as (MeResponse & { error?: string }) | null;
+  if (!res || res.error) {
+    throw new Error('That order number doesn\'t match this phone number. Check your order confirmation and try again.');
+  }
+  applyMe(res);
+}
+
+/** Update name, location and email for this device's customer. */
+export async function updateAccountProfile(input: { name: string; location: string; email: string }) {
+  const token = getToken(false);
+  if (!token) throw new Error('not_linked');
+  const { data, error } = await supabase.rpc('account_update_profile', {
+    p_token: token,
+    p_name: input.name,
+    p_location: input.location,
+    p_email: input.email,
+  });
+  if (error) {
+    const m = error.message || '';
+    if (/invalid_name/.test(m)) throw new Error('Please enter your full name.');
+    if (/invalid_email/.test(m)) throw new Error('That email address doesn\'t look right. You can also leave it empty.');
+    if (/invalid_location/.test(m)) throw new Error('Please shorten your location.');
+    if (/not_linked/.test(m)) throw new Error('not_linked');
+    throw new Error('Could not save your details. Please try again.');
+  }
+  applyMe(data as MeResponse);
+}
+
+/** Orders for this device's verified phone number (empty when not verified). */
+export async function fetchAccountOrders<T = Record<string, unknown>>(): Promise<T[]> {
+  const token = getToken(false);
+  if (!token) return [];
+  const { data, error } = await supabase.rpc('account_orders', { p_token: token });
+  if (error) return [];
+  return (data as T[]) || [];
 }
 
 function subscribe(l: () => void) {

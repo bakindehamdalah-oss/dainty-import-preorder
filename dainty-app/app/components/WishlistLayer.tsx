@@ -43,6 +43,7 @@ function SignupForm({ pendingProductId }: { pendingProductId: string | null }) {
   const [name, setName] = useState('');
   const [phone, setPhone] = useState('');
   const [email, setEmail] = useState('');
+  const [location, setLocation] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -54,7 +55,7 @@ function SignupForm({ pendingProductId }: { pendingProductId: string | null }) {
     if (digits.length < 10) return setError('Please enter a valid phone number.');
     setBusy(true);
     try {
-      await registerWishlist({ name: name.trim(), phone: phone.trim(), email: email.trim() });
+      await registerWishlist({ name: name.trim(), phone: phone.trim(), email: email.trim(), location: location.trim() });
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Something went wrong. Please try again.');
     } finally {
@@ -109,7 +110,7 @@ function SignupForm({ pendingProductId }: { pendingProductId: string | null }) {
                   autoComplete="name"
                   maxLength={80}
                   required
-                  className="mt-1 w-full rounded-xl border border-stone-300 bg-stone-50 px-3 py-2.5 text-sm focus:border-[#fa9d26] focus:bg-white focus:outline-none"
+                  className="mt-1 w-full rounded-xl border border-stone-300 bg-white px-3 py-2.5 text-sm focus:border-[#fa9d26] focus:outline-none"
                   placeholder="e.g. Amaka Johnson"
                 />
               </label>
@@ -122,8 +123,21 @@ function SignupForm({ pendingProductId }: { pendingProductId: string | null }) {
                   inputMode="tel"
                   maxLength={20}
                   required
-                  className="mt-1 w-full rounded-xl border border-stone-300 bg-stone-50 px-3 py-2.5 text-sm focus:border-[#fa9d26] focus:bg-white focus:outline-none"
+                  className="mt-1 w-full rounded-xl border border-stone-300 bg-white px-3 py-2.5 text-sm focus:border-[#fa9d26] focus:outline-none"
                   placeholder="e.g. 0803 123 4567"
+                />
+              </label>
+              <label className="block">
+                <span className="text-xs font-bold text-stone-800">
+                  Location <span className="font-medium text-stone-400">(optional)</span>
+                </span>
+                <input
+                  value={location}
+                  onChange={(e) => setLocation(e.target.value)}
+                  autoComplete="address-level2"
+                  maxLength={120}
+                  className="mt-1 w-full rounded-xl border border-stone-300 bg-white px-3 py-2.5 text-sm focus:border-[#fa9d26] focus:outline-none"
+                  placeholder="e.g. Lugbe, Abuja"
                 />
               </label>
               <label className="block">
@@ -136,7 +150,7 @@ function SignupForm({ pendingProductId }: { pendingProductId: string | null }) {
                   onChange={(e) => setEmail(e.target.value)}
                   autoComplete="email"
                   maxLength={120}
-                  className="mt-1 w-full rounded-xl border border-stone-300 bg-stone-50 px-3 py-2.5 text-sm focus:border-[#fa9d26] focus:bg-white focus:outline-none"
+                  className="mt-1 w-full rounded-xl border border-stone-300 bg-white px-3 py-2.5 text-sm focus:border-[#fa9d26] focus:outline-none"
                   placeholder="you@example.com"
                 />
               </label>
@@ -153,7 +167,7 @@ function SignupForm({ pendingProductId }: { pendingProductId: string | null }) {
                 {busy ? 'Saving…' : pendingProductId ? 'Save to Wishlist' : 'Create Wishlist'}
               </button>
               <p className="text-center text-[11px] leading-relaxed text-stone-500">
-                Already saved items on another phone? Open My Account &gt; My Wishlist on that phone and tap &ldquo;Open on another device&rdquo;.
+                Ordered with us before? Open My Account and confirm your number with an order number to bring back your orders and wishlist.
               </p>
             </form>
           </div>

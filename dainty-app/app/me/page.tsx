@@ -7,25 +7,28 @@ import { supabase } from '../../lib/supabase';
 import { fetchOrdersByIds, findOrders } from '../../lib/orderApi';
 import { WhatsAppIcon } from '../components/WhatsAppIcon';
 import {
-  AlertCircle,
   ArrowLeft,
   CheckCircle2,
   ChevronRight,
   Clock,
-  ExternalLink,
   Grid,
   Heart,
   Home,
+  LayoutDashboard,
+  Lock,
+  MapPin,
   Maximize2,
   MessageCircle,
   Package,
   PackagePlus,
+  Pencil,
+  Phone,
   Plane,
   RefreshCw,
   Search,
+  ShieldCheck,
   Ship,
   ShoppingBag,
-  Sparkles,
   Star,
   Truck,
   User,
@@ -40,6 +43,14 @@ import {
   ProductReview,
 } from '../../lib/reviews';
 import { shopThumbProps } from '../../lib/shopImage';
+import {
+  fetchAccountOrders,
+  openWishlistSignup,
+  registerWishlist,
+  updateAccountProfile,
+  useWishlist,
+  verifyWithOrder,
+} from '../../lib/wishlist';
 import MyWishlist from './MyWishlist';
 
 type OrderItem = {
@@ -82,20 +93,53 @@ type Preorder = {
   revised_arrival_date?: string;
 };
 
-type StoreSettings = {
-  id: number;
-  whatsapp_number: string | null;
-};
+type Section = 'overview' | 'orders' | 'wishlist' | 'profile' | 'support';
+
+/** +234 80****3779 — never show a full phone number on the dashboard */
+function maskPhone(raw?: string | null): string | null {
+  if (!raw) return null;
+  let d = raw.replace(/\D/g, '');
+  if (d.startsWith('2340')) d = '234' + d.slice(4);
+  if (d.length === 11 && d.startsWith('0')) d = '234' + d.slice(1);
+  if (d.length === 10) d = '234' + d;
+  if (/^234\d{10}$/.test(d)) return `+234 ${d.slice(3, 5)}****${d.slice(-4)}`;
+  return d.length >= 4 ? `••••${d.slice(-4)}` : null;
+}
+
+function mergeOrders(current: Preorder[], incoming: Preorder[]) {
+  const map = new Map<string, Preorder>();
+  current.forEach((o) => map.set(o.id, o));
+  incoming.forEach((o) => map.set(o.id, o));
+  return Array.from(map.values()).sort((a, b) => {
+    const timeA = a.created_at ? new Date(a.created_at).getTime() : 0;
+    const timeB = b.created_at ? new Date(b.created_at).getTime() : 0;
+    return timeB - timeA;
+  });
+}
+
+function rememberOrdersOnDevice(all: Preorder[], added: Preorder[]) {
+  if (typeof window === 'undefined') return;
+  try {
+    localStorage.setItem('dainty_customer_order_ids', JSON.stringify(all.map((o) => o.id)));
+    added.forEach((m) => localStorage.setItem(`dainty_order_${m.id}`, JSON.stringify(m)));
+  } catch {}
+}
+
+const inputCls =
+  'w-full rounded-xl border border-stone-200 bg-white px-3.5 py-2.5 text-sm text-stone-900 placeholder:text-stone-400 focus:border-[#fa9d26] focus:outline-none focus:ring-2 focus:ring-[#fa9d26]/20';
+const cardCls = 'rounded-2xl border border-stone-200/80 bg-white';
 
 export default function MePage() {
   const router = useRouter();
+  const wl = useWishlist();
   const [orders, setOrders] = useState<Preorder[]>([]);
   const [loading, setLoading] = useState(true);
+  const [section, setSection] = useState<Section>('overview');
   const [activeTab, setActiveTab] = useState<'all' | 'transit' | 'delivered' | 'unpaid'>('all');
   const [zoomedImage, setZoomedImage] = useState<string | null>(null);
 
-  // Phone / Order ID lookup state
-  const [phoneLookup, setPhoneLookup] = useState('');
+  // Order number lookup (order number only)
+  const [orderLookup, setOrderLookup] = useState('');
   const [lookupLoading, setLookupLoading] = useState(false);
   const [lookupNotice, setLookupNotice] = useState<string | null>(null);
 
@@ -238,62 +282,54 @@ export default function MePage() {
     void initMePage();
   }, []);
 
-  // 2. Lookup Orders by WhatsApp Number or Order ID
-  async function handleFindOrders(e: React.FormEvent) {
-    e.preventDefault();
-    const query = phoneLookup.trim();
-    if (!query) return;
+  // 2. Verified customers: bring in every order placed with their verified number
+  useEffect(() => {
+    if (!wl.verified) return;
+    let active = true;
+    fetchAccountOrders<Preorder>().then((found) => {
+      if (!active || found.length === 0) return;
+      setOrders((current) => {
+        const merged = mergeOrders(current, found);
+        rememberOrdersOnDevice(merged, found);
+        return merged;
+      });
+    });
+    return () => {
+      active = false;
+    };
+  }, [wl.verified]);
 
+  // 3. Add an order to this device by its order number
+  async function handleFindOrder(e: React.FormEvent) {
+    e.preventDefault();
+    const query = orderLookup.trim();
+    if (!query) return;
+    if (!/[a-z]/i.test(query)) {
+      setLookupNotice('Please enter an order number, e.g. ORD-7K3QX. To see all your orders, confirm your phone number above.');
+      return;
+    }
     setLookupLoading(true);
     setLookupNotice(null);
-
     try {
-      const cleanDigits = query.replace(/[^0-9]/g, '');
-
-      // Search Supabase
-      let matches: Preorder[] = [];
-
-      // Exact order number, or full WhatsApp number
-      matches = (await findOrders(query)) as Preorder[];
-      void cleanDigits;
-
+      const matches = (await findOrders(query)) as Preorder[];
       if (matches.length > 0) {
-        // Save to this device's localStorage
-        const currentOrdersMap = new Map<string, Preorder>();
-        orders.forEach((o) => currentOrdersMap.set(o.id, o));
-        matches.forEach((o) => currentOrdersMap.set(o.id, o));
-
-        const updated = Array.from(currentOrdersMap.values()).sort((a, b) => {
-          const timeA = a.created_at ? new Date(a.created_at).getTime() : 0;
-          const timeB = b.created_at ? new Date(b.created_at).getTime() : 0;
-          return timeB - timeA;
-        });
-
+        const updated = mergeOrders(orders, matches);
         setOrders(updated);
-
-        // Update local storage IDs
-        if (typeof window !== 'undefined') {
-          const ids = updated.map((o) => o.id);
-          localStorage.setItem('dainty_customer_order_ids', JSON.stringify(ids));
-          matches.forEach((m) => {
-            localStorage.setItem(`dainty_order_${m.id}`, JSON.stringify(m));
-          });
-        }
-
-        setLookupNotice(`Success! Found and linked ${matches.length} preorder(s) to this phone.`);
-        setPhoneLookup('');
+        rememberOrdersOnDevice(updated, matches);
+        setLookupNotice(`Order ${matches[0].id} added to this device.`);
+        setOrderLookup('');
       } else {
-        setLookupNotice('No preorders found matching that phone number or Order ID. Please check and try again.');
+        setLookupNotice('No order found with that number. Please check and try again.');
       }
     } catch (err) {
       console.warn('Error during order lookup:', err);
-      setLookupNotice('Could not reach database. Please try again or chat with us on WhatsApp.');
+      setLookupNotice('Could not reach the store. Please try again or chat with us on WhatsApp.');
     } finally {
       setLookupLoading(false);
     }
   }
 
-  // 3. Order Again Action
+  // 4. Order Again Action
   function handleOrderAgain(item: OrderItem) {
     const success = addPastItemToCart({
       productId: item.productId,
@@ -313,12 +349,13 @@ export default function MePage() {
     }
   }
 
-  // 4. Callback when a review is saved
+  // 5. Callback when a review is saved
   function handleReviewSaved(review: ProductReview) {
+    void review;
     setSavedReviews(getAllSavedReviews());
   }
 
-  // 5. Filtered Orders based on Tab
+  // 6. Filtered Orders based on Tab (unchanged rules)
   const filteredOrders = useMemo(() => {
     return orders.filter((o) => {
       const s = String(o.status || 'unpaid').toLowerCase().trim();
@@ -355,74 +392,262 @@ export default function MePage() {
     return orders.reduce((sum, o) => sum + (o.total_pieces || (o.items ? o.items.length : 0)), 0);
   }, [orders]);
 
-  function getStatusBadge(order: Preorder) {
-    const s = String(order.status || 'unpaid').toLowerCase().trim();
-    if (order.cancelled_at || s === 'cancelled') {
-      return (
-        <span className="inline-flex items-center gap-1 rounded-full bg-red-100 px-2.5 py-0.5 text-[11px] font-bold text-red-800">
-          <XCircle className="h-3 w-3" />
-          Cancelled
-        </span>
-      );
-    }
-    if (order.delivered_at || s === 'delivered') {
-      return (
-        <span className="inline-flex items-center gap-1 rounded-full bg-stone-900 px-2.5 py-0.5 text-[11px] font-bold text-white shadow-2xs">
-          <CheckCircle2 className="h-3 w-3 text-emerald-400" />
-          Delivered
-        </span>
-      );
-    }
-    if (s === 'waiting_for_clearance') {
-      return (
-        <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 border border-amber-300 px-2.5 py-0.5 text-[11px] font-bold text-amber-900">
-          <Clock className="h-3 w-3 text-amber-700" />
-          Waiting for Clearance
-        </span>
-      );
-    }
-    if (order.ready_at || s === 'ready_for_delivery') {
-      return (
-        <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2.5 py-0.5 text-[11px] font-bold text-emerald-900">
-          <Truck className="h-3 w-3 text-emerald-600" />
-          Ready in Nigeria
-        </span>
-      );
-    }
-    if (order.shipped_at || s === 'shipped') {
-      return (
-        <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2.5 py-0.5 text-[11px] font-bold text-amber-900">
-          {order.shipping_method === 'sea' ? <Ship className="h-3 w-3" /> : <Plane className="h-3 w-3" />}
-          In Transit
-        </span>
-      );
-    }
-    if (order.china_ordered_at || s === 'ordered') {
-      return (
-        <span className="inline-flex items-center gap-1 rounded-full bg-blue-100 px-2.5 py-0.5 text-[11px] font-bold text-blue-900">
-          <Package className="h-3 w-3" />
-          Ordered from China
-        </span>
-      );
-    }
-    if (order.payment_date || s === 'paid') {
-      return (
-        <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 border border-emerald-200 px-2.5 py-0.5 text-[11px] font-bold text-emerald-800">
-          <CheckCircle2 className="h-3 w-3 text-emerald-600" />
-          Payment Confirmed
-        </span>
-      );
-    }
+  // Profile details: saved profile first, then the customer's latest order
+  const latestOrder = orders[0];
+  const displayName =
+    wl.name || latestOrder?.customer_name || (customerName !== 'Valued Shopper' ? customerName : null);
+  const firstName = displayName ? displayName.trim().split(/\s+/)[0] : null;
+  const displayLocation = wl.location || latestOrder?.customer_address?.trim() || null;
+  const displayPhone = wl.phoneMasked || maskPhone(latestOrder?.customer_phone);
+  const wishlistCount = wl.linked ? wl.items.length : 0;
+
+  const whatsappHref = whatsappNumber
+    ? `https://wa.me/${whatsappNumber.replace(/[^0-9]/g, '')}?text=Hello%20Dainty%20Import`
+    : 'https://wa.me/?text=Hello%20Dainty%20Import';
+
+  const showWelcome = !loading && wl.ready && !wl.linked && orders.length === 0;
+
+  function go(next: Section) {
+    setSection(next);
+    if (typeof window !== 'undefined') window.scrollTo({ top: 0, behavior: 'smooth' });
+  }
+
+  const navItems: { id: Section; label: string; icon: React.ReactNode; count?: number }[] = [
+    { id: 'overview', label: 'Overview', icon: <LayoutDashboard className="h-4 w-4" /> },
+    { id: 'orders', label: 'My Orders', icon: <Package className="h-4 w-4" />, count: orders.length },
+    { id: 'wishlist', label: 'My Wishlist', icon: <Heart className="h-4 w-4" />, count: wishlistCount },
+    { id: 'profile', label: 'Personal Information', icon: <User className="h-4 w-4" /> },
+    { id: 'support', label: 'Contact Support', icon: <MessageCircle className="h-4 w-4" /> },
+  ];
+
+  function renderOrderCard(order: Preorder) {
+    const orderDate = order.created_at
+      ? new Date(order.created_at).toLocaleDateString('en-NG', {
+          day: 'numeric',
+          month: 'short',
+          year: 'numeric',
+        })
+      : 'Recently';
+    const isDelivered = !!order.delivered_at || String(order.status || '').toLowerCase().trim() === 'delivered';
+
     return (
-      <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 border border-amber-200 px-2.5 py-0.5 text-[11px] font-semibold text-amber-800">
-        <Clock className="h-3 w-3 text-amber-600" />
-        Pending Payment
-      </span>
+      <article key={order.id} className={`${cardCls} overflow-hidden transition hover:border-[#fa9d26]/40`}>
+        {/* Order Header */}
+        <div className="flex flex-wrap items-start justify-between gap-3 border-b border-stone-100 px-4 py-3.5 sm:px-5">
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+              <span className="font-mono text-sm font-bold text-stone-900">#{order.id}</span>
+              <span className="text-xs text-stone-500">{orderDate}</span>
+            </div>
+            <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-stone-600">
+              <span>{order.total_pieces || (order.items ? order.items.length : 0)} items</span>
+              <span className="font-bold text-stone-900">₦{Number(order.total_amount || 0).toLocaleString()}</span>
+              <span className="inline-flex items-center gap-1 font-semibold uppercase text-stone-700">
+                {order.shipping_method === 'sea' ? (
+                  <Ship className="h-3.5 w-3.5 text-[#fa9d26]" />
+                ) : (
+                  <Plane className="h-3.5 w-3.5 text-[#fa9d26]" />
+                )}
+                {order.shipping_method || 'Air'}
+              </span>
+            </div>
+          </div>
+          <div className="shrink-0">{getStatusBadge(order)}</div>
+        </div>
+
+        {/* Items in this Order */}
+        <div className="divide-y divide-stone-100 px-4 sm:px-5">
+          {(order.items || []).map((item, idx) => {
+            const reviewKey = getReviewKey(item.productId, order.id, item.selectedColor, item.selectedSize);
+            const savedReview = savedReviews[reviewKey];
+
+            return (
+              <div
+                key={`${item.productId}-${idx}`}
+                className="flex flex-col justify-between gap-2.5 py-3 sm:flex-row sm:items-center"
+              >
+                <div className="flex min-w-0 flex-1 items-center gap-3">
+                  <div className="relative h-14 w-14 shrink-0 overflow-hidden rounded-xl border border-stone-200 bg-white">
+                    {item.selectedImage ? (
+                      <>
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img
+                          {...shopThumbProps(item.selectedImage)}
+                          alt={item.title}
+                          loading="lazy"
+                          decoding="async"
+                          className="h-full w-full cursor-zoom-in object-cover"
+                          onClick={() => setZoomedImage(item.selectedImage || null)}
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setZoomedImage(item.selectedImage || null)}
+                          className="absolute bottom-0.5 right-0.5 flex h-4 w-4 items-center justify-center rounded-sm bg-black/60 text-white"
+                          title="Zoom"
+                        >
+                          <Maximize2 className="h-2.5 w-2.5" />
+                        </button>
+                      </>
+                    ) : (
+                      <div className="flex h-full w-full items-center justify-center text-[#fa9d26]/60">
+                        <Package className="h-6 w-6" />
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="min-w-0 flex-1">
+                    <h4 className="line-clamp-1 text-sm font-semibold text-stone-900">{item.title}</h4>
+                    <div className="mt-0.5 flex flex-wrap gap-1 text-xs text-stone-500">
+                      {item.selectedColor && <span>Color: {item.selectedColor}</span>}
+                      {item.selectedColor && item.selectedSize && <span>•</span>}
+                      {item.selectedSize && <span>Size: {item.selectedSize}</span>}
+                      <span>• Qty: {item.quantity}</span>
+                    </div>
+                    <div className="mt-0.5 text-sm font-bold text-stone-900">
+                      ₦{(Number(item.price) * Number(item.quantity)).toLocaleString()}
+                    </div>
+                  </div>
+                </div>
+
+                {/* Order Again & Review (only for delivered orders) */}
+                {isDelivered && (
+                  <div className="flex shrink-0 items-center gap-2 self-end sm:self-center">
+                    <button
+                      type="button"
+                      onClick={() => handleOrderAgain(item)}
+                      className="inline-flex items-center gap-1 rounded-lg border border-stone-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-stone-800 transition hover:border-[#fa9d26] active:scale-95"
+                      title="Add this item to cart again"
+                    >
+                      <ShoppingBag className="h-3.5 w-3.5 text-[#fa9d26]" />
+                      <span>Order Again</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setActiveReviewItem({ orderId: order.id, item })}
+                      className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-semibold transition active:scale-95 ${
+                        savedReview
+                          ? 'border border-amber-200 bg-amber-50 text-amber-900'
+                          : 'bg-[#fa9d26] text-white hover:bg-[#e68c1d]'
+                      }`}
+                      title="Review this individual item"
+                    >
+                      <Star
+                        className={`h-3.5 w-3.5 ${savedReview ? 'fill-amber-400 text-amber-500' : 'fill-white text-white'}`}
+                      />
+                      <span>{savedReview ? `${savedReview.rating}★ Reviewed` : 'Review Item'}</span>
+                    </button>
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+
+        {String(order.status || '').toLowerCase().trim() === 'waiting_for_clearance' && (
+          <div className="mx-4 mb-3 flex flex-col justify-between gap-2 rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-950 sm:mx-5 sm:flex-row sm:items-center">
+            <div>
+              <p className="flex items-center gap-1.5 font-bold">
+                <span className="inline-block h-2 w-2 rounded-full bg-amber-500"></span>
+                <span>Arrived in Nigeria · Waiting for Clearance</span>
+              </p>
+              <p className="mt-0.5 text-[11px] text-amber-900/80">
+                Shipping fee has to be paid for us to be able to clear it from our shipping company.
+              </p>
+            </div>
+            <Link
+              href={`/track?id=${order.id}`}
+              className="inline-flex shrink-0 items-center justify-center gap-1 rounded-lg bg-[#fa9d26] px-3 py-1.5 text-[11px] font-bold text-white transition hover:bg-[#e08819] active:scale-95"
+            >
+              <span>Pay Shipping Fee</span>
+            </Link>
+          </div>
+        )}
+
+        {/* Order Footer Actions */}
+        <div className="flex items-center justify-between gap-2 border-t border-stone-100 px-4 py-3 text-xs sm:px-5">
+          <Link
+            href={`/order?id=${order.id}`}
+            className="inline-flex items-center gap-1 rounded-lg border border-stone-200 px-3 py-2 font-semibold text-stone-800 transition hover:border-stone-300"
+          >
+            <span>View Order Details</span>
+            <ChevronRight className="h-3.5 w-3.5" />
+          </Link>
+          <Link
+            href={`/track?id=${order.id}`}
+            className="inline-flex items-center gap-1.5 rounded-lg bg-[#fa9d26] px-3 py-2 font-bold text-white transition hover:bg-[#e68c1d]"
+          >
+            <Truck className="h-3.5 w-3.5" />
+            <span>Track Shipment</span>
+          </Link>
+        </div>
+      </article>
     );
   }
 
+  const header = (
+    <header className="sticky top-0 z-30 border-b border-stone-200/80 bg-white/95 backdrop-blur-md">
+      <div className="mx-auto flex h-14 max-w-6xl items-center justify-between gap-3 px-4 sm:h-16 sm:px-6">
+        <div className="flex min-w-0 items-center gap-3">
+          <Link href="/" aria-label="Dainty Import home" className="shrink-0">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src="/logo.png" alt="Dainty Import" className="h-7 w-auto object-contain sm:h-8" />
+          </Link>
+          <span className="hidden h-6 w-px bg-stone-200 sm:block" />
+          <h1 className="truncate text-base font-bold tracking-tight text-stone-900 sm:text-lg">My Account</h1>
+        </div>
+        <div className="flex shrink-0 items-center gap-2">
+          <Link
+            href="/"
+            className="inline-flex items-center gap-1.5 rounded-full border border-stone-200 px-3 py-1.5 text-xs font-semibold text-stone-800 transition hover:border-[#fa9d26] hover:text-[#b86200]"
+          >
+            <ArrowLeft className="h-3.5 w-3.5" />
+            <span className="hidden sm:inline">Back to Store</span>
+            <span className="sm:hidden">Store</span>
+          </Link>
+          <a
+            href={whatsappHref}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex items-center gap-1.5 rounded-full bg-[#25D366] px-3 py-1.5 text-xs font-bold text-white transition hover:bg-[#1ebe5a]"
+            title="Chat on WhatsApp"
+          >
+            <WhatsAppIcon className="h-3.5 w-3.5 fill-current" />
+            <span className="hidden sm:inline">WhatsApp</span>
+          </a>
+        </div>
+      </div>
+    </header>
+  );
+
+  const bottomNav = (
+    <nav className="fixed bottom-0 left-0 right-0 z-40 border-t border-stone-200 bg-white/95 px-4 py-2 shadow-lg backdrop-blur-md">
+      <div className="mx-auto flex max-w-lg items-center justify-around">
+        <Link href="/me" className="flex flex-col items-center gap-0.5 font-bold text-[#fa9d26] transition active:scale-95">
+          <User className="h-4 w-4" />
+          <span className="text-[10px] font-bold">My Account</span>
+        </Link>
+        <Link href="/?categories=1" className="flex flex-col items-center gap-0.5 text-stone-600 transition hover:text-[#fa9d26] active:scale-95">
+          <Grid className="h-4 w-4" />
+          <span className="text-[10px] font-bold">Categories</span>
+        </Link>
+        <Link href="/" className="flex flex-col items-center gap-0.5 text-stone-600 transition hover:text-[#fa9d26] active:scale-95">
+          <Home className="h-4 w-4" />
+          <span className="text-[10px] font-bold">Shop</span>
+        </Link>
+        <Link href="/?request=1" className="flex flex-col items-center gap-0.5 text-stone-600 transition hover:text-[#fa9d26] active:scale-95">
+          <PackagePlus className="h-4 w-4 text-[#fa9d26]" />
+          <span className="text-[10px] font-bold">Request</span>
+        </Link>
+        <Link href="/?openCart=1" className="relative flex flex-col items-center gap-0.5 text-stone-900 transition hover:text-[#fa9d26] active:scale-95">
+          <ShoppingBag className="h-4 w-4 text-[#fa9d26]" />
+          <span className="text-[10px] font-bold">Cart</span>
+        </Link>
+      </div>
+    </nav>
+  );
+
   return (
-    <div className="min-h-screen w-full max-w-full overflow-x-hidden bg-stone-50 text-stone-900 pb-24 font-sans">
+    <div className="min-h-screen w-full max-w-full overflow-x-hidden bg-white pb-28 font-sans text-stone-900">
       {/* Lightbox / Zoom Modal */}
       {zoomedImage && (
         <div
@@ -434,15 +659,11 @@ export default function MePage() {
             onClick={(e) => e.stopPropagation()}
           >
             {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img
-              src={zoomedImage}
-              alt="Zoomed product"
-              className="max-h-[85vh] max-w-[85vw] rounded-xl object-contain"
-            />
+            <img src={zoomedImage} alt="Zoomed product" className="max-h-[85vh] max-w-[85vw] rounded-xl object-contain" />
             <button
               type="button"
               onClick={() => setZoomedImage(null)}
-              className="absolute right-4 top-4 flex h-8 w-8 items-center justify-center rounded-full bg-black/70 text-white hover:bg-black transition"
+              className="absolute right-4 top-4 flex h-8 w-8 items-center justify-center rounded-full bg-black/70 text-white transition hover:bg-black"
               aria-label="Close image"
             >
               <X className="h-5 w-5" />
@@ -477,467 +698,764 @@ export default function MePage() {
         />
       )}
 
-      {/* Top Reorder Toast */}
       {reorderNotice && (
-        <div className="fixed top-4 left-1/2 -translate-x-1/2 z-50 flex items-center gap-2 rounded-2xl bg-stone-900 px-4 py-2.5 text-xs font-bold text-white shadow-xl animate-fade-in border border-stone-700">
+        <div className="fixed left-1/2 top-4 z-50 flex -translate-x-1/2 items-center gap-2 rounded-2xl bg-stone-900 px-4 py-2.5 text-xs font-bold text-white shadow-xl">
           <ShoppingBag className="h-4 w-4 text-[#fa9d26]" />
           <span>{reorderNotice}</span>
         </div>
       )}
 
-      {/* Top Header */}
-      <header className="sticky top-0 z-30 border-b border-stone-200 bg-white/95 px-4 py-3 backdrop-blur-md">
-        <div className="mx-auto flex max-w-2xl items-center justify-between">
-          <Link
-            href="/"
-            className="inline-flex items-center gap-1.5 text-xs font-bold text-stone-700 hover:text-[#fa9d26] transition active:scale-95"
-          >
-            <ArrowLeft className="h-4 w-4" />
-            <span>Store</span>
-          </Link>
+      {header}
 
-          <div className="flex items-center gap-2">
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img
-              src="/logo.png"
-              alt="Dainty Import"
-              className="h-6 sm:h-7 w-auto object-contain"
-            />
-            <span className="text-xs sm:text-sm font-extrabold tracking-tight text-stone-900">
-              My Account & Orders
-            </span>
-          </div>
-
-          <a
-            href={
-              whatsappNumber
-                ? `https://wa.me/${whatsappNumber.replace(/[^0-9]/g, '')}?text=Hello%20Dainty%20Import`
-                : 'https://wa.me/?text=Hello%20Dainty%20Import'
-            }
-            target="_blank"
-            rel="noopener noreferrer"
-            className="inline-flex items-center gap-1 rounded-full border border-emerald-300 bg-emerald-50 px-2.5 py-1 text-xs font-bold text-emerald-800 hover:bg-emerald-100 transition shadow-2xs"
-            title="Chat on WhatsApp"
-          >
-            <WhatsAppIcon className="h-3.5 w-3.5 text-emerald-600 fill-current" />
-            <span className="hidden sm:inline">WhatsApp</span>
-          </a>
+      {loading || !wl.ready ? (
+        <div className="py-24 text-center">
+          <div className="mx-auto h-8 w-8 animate-spin rounded-full border-2 border-orange-100 border-t-[#fa9d26]" />
+          <p className="mt-3 text-xs font-medium text-stone-500">Loading your account...</p>
         </div>
-      </header>
-
-      {/* Main Content */}
-      <main className="mx-auto max-w-2xl px-4 py-5 space-y-4">
-        {/* Profile Card */}
-        <section className="relative overflow-hidden rounded-3xl bg-linear-to-br from-stone-900 via-stone-800 to-amber-950 p-5 text-white shadow-md">
-          <div className="relative z-10 flex items-center justify-between gap-4">
-            <div className="flex items-center gap-3.5">
-              <div className="flex h-13 w-13 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-tr from-[#fa9d26] to-amber-400 text-stone-900 font-black shadow-md">
-                <User className="h-7 w-7 text-white" />
-              </div>
-              <div>
-                <div className="text-[11px] font-semibold text-amber-200/90 uppercase tracking-wider">
-                  Preorder Profile
-                </div>
-                <h1 className="text-base sm:text-lg font-black tracking-tight text-white">
-                  {customerName}
-                </h1>
-                <p className="text-[11px] text-stone-300">
-                  Orders saved on this phone
-                </p>
-              </div>
-            </div>
-
-            <div className="text-right">
-              <div className="text-[10px] font-bold uppercase text-stone-300">Total Items</div>
-              <div className="text-xl font-black text-[#fa9d26]">{totalPurchasedItems} pcs</div>
-            </div>
-          </div>
-
-          {/* Quick stats grid */}
-          <div className="mt-4 grid grid-cols-3 gap-2 border-t border-white/10 pt-3 text-center">
-            <div className="rounded-xl bg-white/5 p-2">
-              <div className="text-[10px] text-stone-300 uppercase">Orders</div>
-              <div className="text-sm font-extrabold text-white">{orders.length}</div>
-            </div>
-            <div className="rounded-xl bg-white/5 p-2">
-              <div className="text-[10px] text-amber-300 uppercase">In Transit</div>
-              <div className="text-sm font-extrabold text-[#fa9d26]">{tabCounts.transit}</div>
-            </div>
-            <div className="rounded-xl bg-white/5 p-2">
-              <div className="text-[10px] text-emerald-300 uppercase">Delivered</div>
-              <div className="text-sm font-extrabold text-emerald-400">{tabCounts.delivered}</div>
-            </div>
-          </div>
-        </section>
-
-        <MyWishlist />
-
-        {/* Sync / Switch Phones Lookup Box */}
-        <section className="rounded-2xl border border-stone-200 bg-white p-4 shadow-xs">
-          <div className="flex items-center justify-between gap-2">
-            <div>
-              <h2 className="text-xs font-bold text-stone-900 flex items-center gap-1.5">
-                <Search className="h-3.5 w-3.5 text-[#fa9d26]" />
-                <span>Switching phones or missing past orders?</span>
-              </h2>
-              <p className="text-[11px] text-stone-500 mt-0.5">
-                Enter your WhatsApp number or Order ID to sync past orders to this phone.
-              </p>
-            </div>
-          </div>
-
-          <form onSubmit={handleFindOrders} className="mt-3 flex gap-2">
-            <input
-              type="text"
-              value={phoneLookup}
-              onChange={(e) => setPhoneLookup(e.target.value)}
-              placeholder="e.g. 08012345678 or ORD-12345"
-              className="flex-1 rounded-xl border border-stone-300 bg-stone-50 px-3 py-2 text-xs focus:border-[#fa9d26] focus:bg-white focus:outline-none transition"
-            />
-            <button
-              type="submit"
-              disabled={lookupLoading || !phoneLookup.trim()}
-              className="inline-flex items-center gap-1 rounded-xl bg-stone-900 px-3.5 py-2 text-xs font-bold text-white hover:bg-stone-800 disabled:opacity-50 transition active:scale-95 shrink-0"
-            >
-              {lookupLoading ? <RefreshCw className="h-3.5 w-3.5 animate-spin" /> : <Search className="h-3.5 w-3.5" />}
-              <span>Find</span>
-            </button>
-          </form>
-
-          {lookupNotice && (
-            <p className="mt-2 text-xs font-semibold text-amber-900 bg-amber-50 p-2 rounded-lg border border-amber-200">
-              {lookupNotice}
-            </p>
-          )}
-        </section>
-
-        {/* Tabs: All Orders, In Transit, Delivered, Unpaid */}
-        <div className="flex rounded-2xl bg-stone-200/70 p-1 text-xs font-bold shadow-2xs">
-          <button
-            type="button"
-            onClick={() => setActiveTab('all')}
-            className={`flex-1 rounded-xl py-2 text-center transition ${
-              activeTab === 'all'
-                ? 'bg-white text-stone-900 shadow-xs'
-                : 'text-stone-600 hover:text-stone-900'
-            }`}
-          >
-            All ({tabCounts.all})
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveTab('transit')}
-            className={`flex-1 rounded-xl py-2 text-center transition ${
-              activeTab === 'transit'
-                ? 'bg-white text-[#b86200] shadow-xs'
-                : 'text-stone-600 hover:text-stone-900'
-            }`}
-          >
-            In Transit ({tabCounts.transit})
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveTab('delivered')}
-            className={`flex-1 rounded-xl py-2 text-center transition ${
-              activeTab === 'delivered'
-                ? 'bg-white text-emerald-800 shadow-xs'
-                : 'text-stone-600 hover:text-stone-900'
-            }`}
-          >
-            Delivered ({tabCounts.delivered})
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveTab('unpaid')}
-            className={`flex-1 rounded-xl py-2 text-center transition ${
-              activeTab === 'unpaid'
-                ? 'bg-white text-stone-900 shadow-xs'
-                : 'text-stone-600 hover:text-stone-900'
-            }`}
-          >
-            Unpaid ({tabCounts.unpaid})
-          </button>
-        </div>
-
-        {/* Orders List */}
-        {loading ? (
-          <div className="py-16 text-center">
-            <div className="mx-auto h-8 w-8 animate-spin rounded-full border-2 border-stone-300 border-t-[#fa9d26]" />
-            <p className="mt-3 text-xs font-medium text-stone-500">Loading your preorders...</p>
-          </div>
-        ) : filteredOrders.length === 0 ? (
-          <section className="rounded-2xl border border-dashed border-stone-300 bg-white p-8 text-center">
-            <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-amber-50 text-[#fa9d26]">
-              <Package className="h-7 w-7" />
-            </div>
-            <h3 className="mt-3 text-sm font-bold text-stone-900">
-              {activeTab === 'delivered'
-                ? 'No delivered orders yet'
-                : activeTab === 'transit'
-                ? 'No orders currently in transit'
-                : 'No preorders found on this phone'}
-            </h3>
-            <p className="mx-auto mt-1 max-w-sm text-xs text-stone-500">
-              {activeTab === 'all'
-                ? 'Browse different items available on preorder.'
-                : 'When an order status updates, it will automatically appear here.'}
-            </p>
-            <Link
-              href="/"
-              className="mt-4 inline-flex items-center gap-1.5 rounded-xl bg-[#fa9d26] px-4 py-2 text-xs font-bold text-white shadow-xs hover:bg-[#e68c1d] transition active:scale-95"
-            >
-              <ShoppingBag className="h-3.5 w-3.5" />
-              <span>Explore Products</span>
-            </Link>
-          </section>
-        ) : (
-          <div className="space-y-4">
-            {filteredOrders.map((order) => {
-              const orderDate = order.created_at
-                ? new Date(order.created_at).toLocaleDateString('en-NG', {
-                    day: 'numeric',
-                    month: 'short',
-                    year: 'numeric',
-                  })
-                : 'Recently';
-
-              return (
-                <div
-                  key={order.id}
-                  className="rounded-2xl border border-stone-200 bg-white p-4 shadow-xs transition hover:border-stone-300"
-                >
-                  {/* Order Header */}
-                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-stone-100 pb-3">
-                    <div>
-                      <div className="flex items-center gap-2">
-                        <span className="font-mono text-xs font-black text-stone-900">
-                          #{order.id}
-                        </span>
-                        <span className="text-[11px] text-stone-400">• {orderDate}</span>
-                      </div>
-                      <div className="mt-0.5 flex items-center gap-2 text-[11px] text-stone-500">
-                        <span>{order.total_pieces || (order.items ? order.items.length : 0)} items</span>
-                        <span>•</span>
-                        <span className="font-bold text-stone-800">
-                          ₦{Number(order.total_amount || 0).toLocaleString()}
-                        </span>
-                        <span>•</span>
-                        <span className="text-[10px] font-bold text-stone-600">
-                          <span className="uppercase">{order.shipping_method || 'Air'}</span>
-                          
-                        </span>
-                      </div>
-                    </div>
-
-                    <div className="flex items-center gap-1.5">
-                      {getStatusBadge(order)}
-                    </div>
-                  </div>
-
-                  {/* Items in this Order */}
-                  <div className="divide-y divide-stone-100 py-2">
-                    {(order.items || []).map((item, idx) => {
-                      const reviewKey = getReviewKey(
-                        item.productId,
-                        order.id,
-                        item.selectedColor,
-                        item.selectedSize
-                      );
-                      const savedReview = savedReviews[reviewKey];
-
-                      return (
-                        <div
-                          key={`${item.productId}-${idx}`}
-                          className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 py-3"
+      ) : showWelcome ? (
+        <WelcomeGate whatsappHref={whatsappHref} />
+      ) : (
+        <div className="mx-auto max-w-6xl px-4 py-5 sm:px-6 sm:py-8 lg:grid lg:grid-cols-[230px_minmax(0,1fr)] lg:gap-8">
+          {/* Account navigation: sidebar on desktop, scrollable tabs on mobile */}
+          <aside className="lg:sticky lg:top-24 lg:self-start">
+            <div className="-mx-4 mb-5 overflow-x-auto px-4 lg:mx-0 lg:mb-0 lg:overflow-visible lg:px-0">
+              <nav className="flex gap-2 lg:flex-col lg:gap-1" aria-label="Account sections">
+                {navItems.map((n) => {
+                  const active = section === n.id;
+                  return (
+                    <button
+                      key={n.id}
+                      type="button"
+                      onClick={() => go(n.id)}
+                      aria-current={active ? 'page' : undefined}
+                      className={`inline-flex shrink-0 items-center gap-2 whitespace-nowrap rounded-full border px-3.5 py-2 text-xs font-semibold transition lg:w-full lg:rounded-xl lg:border-transparent lg:px-3 lg:py-2.5 lg:text-sm ${
+                        active
+                          ? 'border-[#fa9d26] bg-[#fa9d26] text-white lg:bg-orange-50 lg:text-[#b86200]'
+                          : 'border-stone-200 bg-white text-stone-700 hover:border-[#fa9d26]/50 hover:text-stone-900'
+                      }`}
+                    >
+                      <span className={active ? '' : 'text-[#fa9d26]'}>{n.icon}</span>
+                      <span>{n.label}</span>
+                      {typeof n.count === 'number' && n.count > 0 && (
+                        <span
+                          className={`ml-auto rounded-full px-1.5 text-[10px] font-bold ${
+                            active ? 'bg-white/25 lg:bg-[#fa9d26] lg:text-white' : 'bg-orange-50 text-[#b86200]'
+                          }`}
                         >
-                          {/* Thumbnail & Title */}
-                          <div className="flex items-center gap-3 min-w-0 flex-1">
-                            <div className="relative h-14 w-14 shrink-0 overflow-hidden rounded-xl bg-stone-100 border border-stone-200">
-                              {item.selectedImage ? (
-                                <>
-                                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                                  <img
-                                    {...shopThumbProps(item.selectedImage)}
-                                    alt={item.title}
-                                    loading="lazy"
-                                    decoding="async"
-                                    className="h-full w-full object-cover cursor-zoom-in"
-                                    onClick={() => setZoomedImage(item.selectedImage || null)}
-                                  />
-                                  <button
-                                    type="button"
-                                    onClick={() => setZoomedImage(item.selectedImage || null)}
-                                    className="absolute bottom-0.5 right-0.5 flex h-4 w-4 items-center justify-center rounded-sm bg-black/60 text-white"
-                                    title="Zoom"
-                                  >
-                                    <Maximize2 className="h-2.5 w-2.5" />
-                                  </button>
-                                </>
-                              ) : (
-                                <div className="flex h-full w-full items-center justify-center text-stone-400">
-                                  <Package className="h-6 w-6" />
-                                </div>
-                              )}
-                            </div>
+                          {n.count}
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
+              </nav>
+            </div>
+          </aside>
 
-                            <div className="min-w-0 flex-1">
-                              <h4 className="text-xs font-bold text-stone-900 line-clamp-1">
-                                {item.title}
-                              </h4>
-                              <div className="mt-0.5 flex flex-wrap gap-1 text-[11px] text-stone-500">
-                                {item.selectedColor && <span>Color: {item.selectedColor}</span>}
-                                {item.selectedColor && item.selectedSize && <span>•</span>}
-                                {item.selectedSize && <span>Size: {item.selectedSize}</span>}
-                                <span>• Qty: {item.quantity}</span>
-                              </div>
-                              <div className="mt-0.5 text-xs font-black text-amber-800">
-                                ₦{(Number(item.price) * Number(item.quantity)).toLocaleString()}
-                              </div>
-                            </div>
-                          </div>
-
-                          {/* Individual Item Actions: Order Again & Review (Only for delivered orders) */}
-                          {(order.delivered_at || String(order.status || '').toLowerCase().trim() === 'delivered') && (
-                            <div className="flex items-center gap-2 shrink-0 self-end sm:self-center">
-                              {/* Order Again Button */}
-                              <button
-                                type="button"
-                                onClick={() => handleOrderAgain(item)}
-                                className="inline-flex items-center gap-1 rounded-lg border border-stone-200 bg-stone-50 px-2.5 py-1.5 text-[11px] font-bold text-stone-700 hover:bg-stone-100 transition active:scale-95"
-                                title="Add this item to cart again"
-                              >
-                                <ShoppingBag className="h-3 w-3 text-[#fa9d26]" />
-                                <span>Order Again</span>
-                              </button>
-
-                              {/* Review Item Button */}
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  setActiveReviewItem({
-                                    orderId: order.id,
-                                    item,
-                                  })
-                                }
-                                className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-[11px] font-bold transition active:scale-95 ${
-                                  savedReview
-                                    ? 'bg-amber-50 text-amber-900 border border-amber-200'
-                                    : 'bg-stone-900 text-white hover:bg-stone-800'
-                                }`}
-                                title="Review this individual item"
-                              >
-                                <Star
-                                  className={`h-3 w-3 ${
-                                    savedReview
-                                      ? 'fill-amber-400 text-amber-500'
-                                      : 'fill-white text-white'
-                                 }`}
-                                />
-                                <span>
-                                  {savedReview ? `${savedReview.rating}★ Reviewed` : 'Review Item'}
+          <main className="min-w-0 space-y-5">
+            {section === 'overview' && (
+              <>
+                {/* Profile card */}
+                <section className={`${cardCls} p-5 sm:p-6`}>
+                  <div className="flex flex-col gap-5 sm:flex-row sm:items-center sm:justify-between">
+                    <div className="flex items-center gap-4">
+                      <div className="flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl bg-[#fa9d26] text-xl font-bold text-white">
+                        {firstName ? firstName.charAt(0).toUpperCase() : <User className="h-7 w-7" />}
+                      </div>
+                      <div className="min-w-0">
+                        <h2 className="truncate text-xl font-bold tracking-tight text-stone-900 sm:text-2xl">
+                          Hello{firstName ? `, ${firstName}` : ''}
+                        </h2>
+                        <div className="mt-1.5 space-y-1 text-sm text-stone-600">
+                          <p className="flex items-center gap-1.5">
+                            <MapPin className="h-4 w-4 shrink-0 text-[#fa9d26]" />
+                            {displayLocation ? (
+                              <span className="truncate">Location: {displayLocation}</span>
+                            ) : (
+                              <span>
+                                Location not provided ·{' '}
+                                <button type="button" onClick={() => go('profile')} className="font-semibold text-[#b86200] hover:underline">
+                                  Add location
+                                </button>
+                              </span>
+                            )}
+                          </p>
+                          {displayPhone && (
+                            <p className="flex flex-wrap items-center gap-x-1.5 gap-y-1">
+                              <Phone className="h-4 w-4 shrink-0 text-[#fa9d26]" />
+                              <span className="whitespace-nowrap">Phone: {displayPhone}</span>
+                              {wl.verified && (
+                                <span className="inline-flex items-center gap-0.5 rounded-full bg-emerald-50 px-1.5 py-0.5 text-[10px] font-bold text-emerald-700">
+                                  <ShieldCheck className="h-3 w-3" /> Verified
                                 </span>
-                              </button>
-                            </div>
+                              )}
+                            </p>
                           )}
                         </div>
-                      );
-                    })}
-                  </div>
-
-                  {String(order.status || '').toLowerCase().trim() === 'waiting_for_clearance' && (
-                    <div className="mt-2 mb-1 rounded-xl border border-amber-300 bg-amber-50 p-2.5 text-xs text-amber-950 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                      <div>
-                        <p className="font-bold flex items-center gap-1.5">
-                          <span className="h-2 w-2 rounded-full bg-amber-500 inline-block"></span>
-                          <span>Arrived in Nigeria · Waiting for Clearance</span>
-                        </p>
-                        <p className="text-[11px] text-stone-600 mt-0.5">
-                          Shipping fee has to be paid for us to be able to clear it from our shipping company.
-                        </p>
                       </div>
-                      <Link
-                        href={`/track?id=${order.id}`}
-                        className="shrink-0 inline-flex items-center justify-center gap-1 rounded-lg bg-[#fa9d26] px-3 py-1.5 text-[11px] font-bold text-white shadow-2xs hover:bg-[#e08819] transition active:scale-95"
-                      >
-                        <span>Pay Shipping Fee</span>
-                      </Link>
                     </div>
+                    <div className="flex items-center justify-between rounded-xl border border-orange-100 px-4 py-2.5 sm:block sm:py-3 sm:text-right">
+                      <div className="text-[11px] font-semibold uppercase tracking-wider text-stone-500">Items ordered</div>
+                      <div className="text-xl font-bold text-[#fa9d26] sm:text-2xl">{totalPurchasedItems}</div>
+                    </div>
+                  </div>
+                </section>
+
+                {/* Summary cards */}
+                <div className="grid grid-cols-2 gap-3 sm:gap-4">
+                  <button
+                    type="button"
+                    onClick={() => go('orders')}
+                    className={`${cardCls} group p-4 text-left transition hover:border-[#fa9d26]/50 sm:p-5`}
+                  >
+                    <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-orange-50 text-[#fa9d26]">
+                      <Package className="h-5 w-5" />
+                    </span>
+                    <div className="mt-3 text-sm font-semibold text-stone-600">My Orders</div>
+                    <div className="text-2xl font-bold text-stone-900">{orders.length}</div>
+                    <div className="mt-1 inline-flex items-center gap-0.5 text-xs font-semibold text-[#b86200]">
+                      View orders <ChevronRight className="h-3.5 w-3.5 transition group-hover:translate-x-0.5" />
+                    </div>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => go('wishlist')}
+                    className={`${cardCls} group p-4 text-left transition hover:border-[#fa9d26]/50 sm:p-5`}
+                  >
+                    <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-orange-50 text-[#fa9d26]">
+                      <Heart className="h-5 w-5" />
+                    </span>
+                    <div className="mt-3 text-sm font-semibold text-stone-600">My Wishlist</div>
+                    <div className="text-2xl font-bold text-stone-900">{wishlistCount}</div>
+                    <div className="mt-1 inline-flex items-center gap-0.5 text-xs font-semibold text-[#b86200]">
+                      View wishlist <ChevronRight className="h-3.5 w-3.5 transition group-hover:translate-x-0.5" />
+                    </div>
+                  </button>
+                </div>
+
+                {!wl.verified && <VerifyCard compact />}
+
+                {/* Recent orders */}
+                <section className="space-y-3">
+                  <div className="flex items-center justify-between">
+                    <h3 className="text-base font-bold text-stone-900">Recent orders</h3>
+                    {orders.length > 2 && (
+                      <button type="button" onClick={() => go('orders')} className="text-xs font-semibold text-[#b86200] hover:underline">
+                        View all
+                      </button>
+                    )}
+                  </div>
+                  {orders.length === 0 ? (
+                    <EmptyOrders />
+                  ) : (
+                    <div className="space-y-4">{orders.slice(0, 2).map((o) => renderOrderCard(o))}</div>
                   )}
+                </section>
+              </>
+            )}
 
-                  {/* Order Footer Actions */}
-                  <div className="mt-2 pt-2.5 border-t border-stone-100 flex items-center justify-between text-xs">
-                    <Link
-                      href={`/order?id=${order.id}`}
-                      className="text-stone-500 hover:text-stone-900 font-semibold inline-flex items-center gap-0.5"
-                    >
-                      <span>View Order Details</span>
-                      <ChevronRight className="h-3 w-3" />
-                    </Link>
-
-                    <Link
-                      href={`/track?id=${order.id}`}
-                      className="inline-flex items-center gap-1 font-bold text-[#b86200] hover:text-[#fa9d26]"
-                    >
-                      <Truck className="h-3.5 w-3.5" />
-                      <span>Track Shipment</span>
-                    </Link>
+            {section === 'orders' && (
+              <section className="space-y-4">
+                <div className="flex flex-wrap items-end justify-between gap-2">
+                  <div>
+                    <h2 className="text-xl font-bold tracking-tight text-stone-900">My Orders</h2>
+                    <p className="text-sm text-stone-500">{orders.length} {orders.length === 1 ? 'order' : 'orders'}</p>
                   </div>
                 </div>
-              );
-            })}
+
+                {/* Tabs: All Orders, In Transit, Delivered, Unpaid */}
+                <div className="-mx-4 overflow-x-auto px-4 sm:mx-0 sm:px-0">
+                  <div className="flex gap-2">
+                    {(
+                      [
+                        ['all', `All (${tabCounts.all})`],
+                        ['transit', `In Transit (${tabCounts.transit})`],
+                        ['delivered', `Delivered (${tabCounts.delivered})`],
+                        ['unpaid', `Unpaid (${tabCounts.unpaid})`],
+                      ] as const
+                    ).map(([id, label]) => (
+                      <button
+                        key={id}
+                        type="button"
+                        onClick={() => setActiveTab(id)}
+                        className={`shrink-0 whitespace-nowrap rounded-full border px-3.5 py-1.5 text-xs font-semibold transition ${
+                          activeTab === id
+                            ? 'border-stone-900 bg-stone-900 text-white'
+                            : 'border-stone-200 bg-white text-stone-700 hover:border-stone-300'
+                        }`}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {filteredOrders.length === 0 ? (
+                  activeTab === 'all' ? (
+                    <EmptyOrders />
+                  ) : (
+                    <div className={`${cardCls} border-dashed p-8 text-center`}>
+                      <h3 className="text-sm font-bold text-stone-900">
+                        {activeTab === 'delivered'
+                          ? 'No delivered orders yet'
+                          : activeTab === 'transit'
+                          ? 'No orders currently in transit'
+                          : 'No unpaid orders'}
+                      </h3>
+                      <p className="mx-auto mt-1 max-w-sm text-xs text-stone-500">
+                        When an order status updates, it will automatically appear here.
+                      </p>
+                    </div>
+                  )
+                ) : (
+                  <div className="space-y-4">{filteredOrders.map((o) => renderOrderCard(o))}</div>
+                )}
+
+                {!wl.verified && <VerifyCard compact />}
+
+                <form onSubmit={handleFindOrder} className={`${cardCls} p-4`}>
+                  <label className="text-sm font-semibold text-stone-900" htmlFor="order-lookup">
+                    Have an order number?
+                  </label>
+                  <p className="text-xs text-stone-500">Add a single order to this device with its order number.</p>
+                  <div className="mt-2.5 flex gap-2">
+                    <input
+                      id="order-lookup"
+                      value={orderLookup}
+                      onChange={(e) => setOrderLookup(e.target.value)}
+                      placeholder="e.g. ORD-7K3QX"
+                      className={inputCls}
+                    />
+                    <button
+                      type="submit"
+                      disabled={lookupLoading || !orderLookup.trim()}
+                      className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-stone-900 px-4 text-sm font-semibold text-white transition hover:bg-black disabled:opacity-40"
+                    >
+                      {lookupLoading ? <RefreshCw className="h-4 w-4 animate-spin" /> : <Search className="h-4 w-4" />}
+                      Find
+                    </button>
+                  </div>
+                  {lookupNotice && <p className="mt-2 text-xs font-medium text-stone-700">{lookupNotice}</p>}
+                </form>
+              </section>
+            )}
+
+            {section === 'wishlist' && <MyWishlist />}
+
+            {section === 'profile' && (
+              <PersonalInfo
+                fallbackName={displayName}
+                fallbackLocation={displayLocation}
+                displayPhone={displayPhone}
+                latestOrder={latestOrder}
+                whatsappHref={whatsappHref}
+              />
+            )}
+
+            {section === 'support' && (
+              <section className="space-y-4">
+                <h2 className="text-xl font-bold tracking-tight text-stone-900">Contact Support</h2>
+                <div className={`${cardCls} p-5 sm:p-6`}>
+                  <div className="flex items-start gap-4">
+                    <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[#25D366]/10 text-[#25D366]">
+                      <WhatsAppIcon className="h-5 w-5 fill-current" />
+                    </span>
+                    <div className="min-w-0">
+                      <h3 className="text-base font-bold text-stone-900">Chat with us on WhatsApp</h3>
+                      <p className="mt-1 text-sm text-stone-600">
+                        Questions about an order, payment or shipping? Send us a message and include your order number.
+                      </p>
+                      <a
+                        href={whatsappHref}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="mt-4 inline-flex items-center gap-2 rounded-xl bg-[#25D366] px-4 py-2.5 text-sm font-bold text-white transition hover:bg-[#1ebe5a]"
+                      >
+                        <WhatsAppIcon className="h-4 w-4 fill-current" /> Start WhatsApp Chat
+                      </a>
+                    </div>
+                  </div>
+                </div>
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <Link href="/?request=1" className={`${cardCls} flex items-center gap-3 p-4 transition hover:border-[#fa9d26]/50`}>
+                    <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-orange-50 text-[#fa9d26]">
+                      <PackagePlus className="h-5 w-5" />
+                    </span>
+                    <div>
+                      <div className="text-sm font-semibold text-stone-900">Request an item</div>
+                      <div className="text-xs text-stone-500">Tell us what you want us to source</div>
+                    </div>
+                    <ChevronRight className="ml-auto h-4 w-4 text-stone-400" />
+                  </Link>
+                  <button
+                    type="button"
+                    onClick={() => go('orders')}
+                    className={`${cardCls} flex items-center gap-3 p-4 text-left transition hover:border-[#fa9d26]/50`}
+                  >
+                    <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-orange-50 text-[#fa9d26]">
+                      <Truck className="h-5 w-5" />
+                    </span>
+                    <div>
+                      <div className="text-sm font-semibold text-stone-900">Track an order</div>
+                      <div className="text-xs text-stone-500">See where your shipment is</div>
+                    </div>
+                    <ChevronRight className="ml-auto h-4 w-4 text-stone-400" />
+                  </button>
+                </div>
+              </section>
+            )}
+          </main>
+        </div>
+      )}
+
+      {bottomNav}
+    </div>
+  );
+}
+
+function getStatusBadge(order: Preorder) {
+  const base = 'inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-[11px] font-bold';
+  const s = String(order.status || 'unpaid').toLowerCase().trim();
+  if (order.cancelled_at || s === 'cancelled') {
+    return (
+      <span className={`${base} border-red-200 bg-red-50 text-red-700`}>
+        <XCircle className="h-3.5 w-3.5" />
+        Cancelled
+      </span>
+    );
+  }
+  if (order.delivered_at || s === 'delivered') {
+    return (
+      <span className={`${base} border-emerald-200 bg-emerald-50 text-emerald-700`}>
+        <CheckCircle2 className="h-3.5 w-3.5" />
+        Delivered
+      </span>
+    );
+  }
+  if (s === 'waiting_for_clearance') {
+    return (
+      <span className={`${base} border-amber-300 bg-amber-50 text-amber-800`}>
+        <Clock className="h-3.5 w-3.5" />
+        Waiting for Clearance
+      </span>
+    );
+  }
+  if (order.ready_at || s === 'ready_for_delivery') {
+    return (
+      <span className={`${base} border-emerald-200 bg-emerald-50 text-emerald-700`}>
+        <Truck className="h-3.5 w-3.5" />
+        Ready in Nigeria
+      </span>
+    );
+  }
+  if (order.shipped_at || s === 'shipped') {
+    return (
+      <span className={`${base} border-orange-200 bg-orange-50 text-orange-800`}>
+        {order.shipping_method === 'sea' ? <Ship className="h-3.5 w-3.5" /> : <Plane className="h-3.5 w-3.5" />}
+        In Transit
+      </span>
+    );
+  }
+  if (order.china_ordered_at || s === 'ordered') {
+    return (
+      <span className={`${base} border-orange-200 bg-orange-50 text-orange-800`}>
+        <Package className="h-3.5 w-3.5" />
+        Ordered from China
+      </span>
+    );
+  }
+  if (order.payment_date || s === 'paid') {
+    return (
+      <span className={`${base} border-emerald-200 bg-emerald-50 text-emerald-700`}>
+        <CheckCircle2 className="h-3.5 w-3.5" />
+        Payment Confirmed
+      </span>
+    );
+  }
+  return (
+    <span className={`${base} border-amber-200 bg-amber-50 text-amber-800`}>
+      <Clock className="h-3.5 w-3.5" />
+      Pending Payment
+    </span>
+  );
+}
+
+function EmptyOrders() {
+  return (
+    <div className={`${cardCls} border-dashed p-8 text-center`}>
+      <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-orange-50 text-[#fa9d26]">
+        <Package className="h-6 w-6" />
+      </div>
+      <h3 className="mt-3 text-sm font-bold text-stone-900">No orders yet</h3>
+      <p className="mx-auto mt-1 max-w-sm text-xs text-stone-500">Browse different items available on preorder.</p>
+      <Link
+        href="/"
+        className="mt-4 inline-flex items-center gap-1.5 rounded-xl bg-[#fa9d26] px-4 py-2 text-xs font-bold text-white transition hover:bg-[#e68c1d] active:scale-95"
+      >
+        <ShoppingBag className="h-3.5 w-3.5" />
+        Explore Products
+      </Link>
+    </div>
+  );
+}
+
+function PhoneInput({ value, onChange, id }: { value: string; onChange: (v: string) => void; id: string }) {
+  return (
+    <div className="flex overflow-hidden rounded-xl border border-stone-200 bg-white focus-within:border-[#fa9d26] focus-within:ring-2 focus-within:ring-[#fa9d26]/20">
+      <span className="flex items-center gap-1.5 border-r border-stone-200 px-3 text-sm font-semibold text-stone-800">
+        <span aria-hidden>🇳🇬</span> +234
+      </span>
+      <input
+        id={id}
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        inputMode="tel"
+        autoComplete="tel-national"
+        maxLength={16}
+        placeholder="803 123 4567"
+        className="min-w-0 flex-1 bg-white px-3 py-2.5 text-sm text-stone-900 placeholder:text-stone-400 focus:outline-none"
+      />
+    </div>
+  );
+}
+
+function toFullPhone(local: string) {
+  const d = local.replace(/\D/g, '');
+  if (d.startsWith('234')) return d;
+  if (d.startsWith('0')) return '234' + d.slice(1);
+  return '234' + d;
+}
+
+/** Phone + order number check for customers who have ordered before */
+function VerifyCard({ compact = false, initialPhone = '' }: { compact?: boolean; initialPhone?: string }) {
+  const [open, setOpen] = useState(!compact);
+  const [phone, setPhone] = useState(initialPhone);
+  const [orderId, setOrderId] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function submit(e: React.FormEvent) {
+    e.preventDefault();
+    setError(null);
+    if (phone.replace(/\D/g, '').length < 10) return setError('Please enter your phone number.');
+    if (!orderId.trim()) return setError('Please enter one of your order numbers.');
+    setBusy(true);
+    try {
+      await verifyWithOrder(toFullPhone(phone), orderId.trim());
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Something went wrong.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  if (!open) {
+    return (
+      <div className={`${cardCls} flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between`}>
+        <div className="flex items-start gap-3">
+          <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-orange-50 text-[#fa9d26]">
+            <ShieldCheck className="h-5 w-5" />
+          </span>
+          <div>
+            <div className="text-sm font-semibold text-stone-900">Missing orders or using a new phone?</div>
+            <div className="text-xs text-stone-500">Confirm your number with an order number to see all your orders here.</div>
+          </div>
+        </div>
+        <button
+          type="button"
+          onClick={() => setOpen(true)}
+          className="shrink-0 rounded-xl border border-[#fa9d26] px-4 py-2 text-xs font-bold text-[#b86200] transition hover:bg-orange-50"
+        >
+          Confirm my number
+        </button>
+      </div>
+    );
+  }
+
+  return (
+    <form onSubmit={submit} className={`${cardCls} space-y-3 p-4 sm:p-5`}>
+      <div>
+        <div className="text-sm font-semibold text-stone-900">Confirm it&apos;s you</div>
+        <p className="text-xs text-stone-500">
+          Enter your phone number and any order number you received from us (for example ORD-7K3QX).
+        </p>
+      </div>
+      <PhoneInput id="verify-phone" value={phone} onChange={setPhone} />
+      <input
+        value={orderId}
+        onChange={(e) => setOrderId(e.target.value.toUpperCase())}
+        placeholder="Order number, e.g. ORD-7K3QX"
+        className={inputCls}
+        aria-label="Order number"
+      />
+      {error && <p className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs font-semibold text-red-700">{error}</p>}
+      <button
+        type="submit"
+        disabled={busy}
+        className="w-full rounded-xl bg-[#fa9d26] py-2.5 text-sm font-bold text-white transition hover:bg-[#e68c1d] disabled:opacity-60"
+      >
+        {busy ? 'Checking…' : 'Confirm'}
+      </button>
+    </form>
+  );
+}
+
+function WelcomeGate({ whatsappHref }: { whatsappHref: string }) {
+  const [step, setStep] = useState<'phone' | 'choose' | 'existing' | 'new'>('phone');
+  const [phone, setPhone] = useState('');
+  const [error, setError] = useState<string | null>(null);
+  const [name, setName] = useState('');
+  const [location, setLocation] = useState('');
+  const [email, setEmail] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  function next(e: React.FormEvent) {
+    e.preventDefault();
+    const d = phone.replace(/\D/g, '');
+    if (d.length < 10 || d.length > 13) return setError('Please enter a valid phone number.');
+    setError(null);
+    setStep('choose');
+  }
+
+  async function createNew(e: React.FormEvent) {
+    e.preventDefault();
+    setError(null);
+    if (name.trim().length < 2) return setError('Please enter your full name.');
+    setBusy(true);
+    try {
+      await registerWishlist({ name: name.trim(), phone: toFullPhone(phone), email: email.trim(), location: location.trim() });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Something went wrong.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="mx-auto flex max-w-md flex-col px-4 py-10 sm:py-16">
+      <div className="text-center">
+        <span className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-orange-50 text-[#fa9d26]">
+          <User className="h-7 w-7" />
+        </span>
+        <h2 className="mt-4 text-2xl font-bold tracking-tight text-stone-900">Welcome to Dainty Import</h2>
+        <p className="mt-1.5 text-sm text-stone-600">Enter your phone number to access your orders and saved products.</p>
+      </div>
+
+      <div className={`${cardCls} mt-6 p-5 shadow-[0_1px_3px_rgba(0,0,0,0.04)] sm:p-6`}>
+        {step === 'phone' && (
+          <form onSubmit={next} className="space-y-3">
+            <label htmlFor="welcome-phone" className="text-sm font-semibold text-stone-900">
+              Phone number
+            </label>
+            <PhoneInput id="welcome-phone" value={phone} onChange={setPhone} />
+            {error && <p className="text-xs font-semibold text-red-600">{error}</p>}
+            <button
+              type="submit"
+              className="w-full rounded-xl bg-[#fa9d26] py-3 text-sm font-bold text-white transition hover:bg-[#e68c1d] active:scale-[0.99]"
+            >
+              Continue
+            </button>
+          </form>
+        )}
+
+        {step === 'choose' && (
+          <div className="space-y-3">
+            <p className="text-sm font-semibold text-stone-900">Have you ordered from Dainty Import before?</p>
+            <button
+              type="button"
+              onClick={() => setStep('existing')}
+              className="flex w-full items-center gap-3 rounded-xl border border-stone-200 p-4 text-left transition hover:border-[#fa9d26]"
+            >
+              <Package className="h-5 w-5 text-[#fa9d26]" />
+              <div>
+                <div className="text-sm font-semibold text-stone-900">Yes, I have an order</div>
+                <div className="text-xs text-stone-500">Bring back your orders and wishlist</div>
+              </div>
+              <ChevronRight className="ml-auto h-4 w-4 text-stone-400" />
+            </button>
+            <button
+              type="button"
+              onClick={() => setStep('new')}
+              className="flex w-full items-center gap-3 rounded-xl border border-stone-200 p-4 text-left transition hover:border-[#fa9d26]"
+            >
+              <Heart className="h-5 w-5 text-[#fa9d26]" />
+              <div>
+                <div className="text-sm font-semibold text-stone-900">No, I&apos;m new here</div>
+                <div className="text-xs text-stone-500">Start a wishlist without ordering</div>
+              </div>
+              <ChevronRight className="ml-auto h-4 w-4 text-stone-400" />
+            </button>
+            <button type="button" onClick={() => setStep('phone')} className="text-xs font-semibold text-stone-500 hover:text-stone-900">
+              ← Change number
+            </button>
           </div>
         )}
-      </main>
 
-      {/* Bottom Navigation Bar */}
-      <nav className="fixed bottom-0 left-0 right-0 z-40 bg-white/95 backdrop-blur-md border-t border-stone-200 px-4 py-2 shadow-lg">
-        <div className="mx-auto flex max-w-lg items-center justify-around">
-          {/* 1. My Account (where Request was) */}
-          <Link
-            href="/me"
-            className="flex flex-col items-center gap-0.5 text-[#fa9d26] font-bold transition active:scale-95"
-          >
-            <User className="h-4 w-4" />
-            <span className="text-[10px] font-bold">My Account</span>
-          </Link>
+        {step === 'existing' && (
+          <div className="space-y-2">
+            <VerifyCard initialPhone={phone} />
+            <button type="button" onClick={() => setStep('choose')} className="text-xs font-semibold text-stone-500 hover:text-stone-900">
+              ← Back
+            </button>
+          </div>
+        )}
 
-          {/* 2. Categories */}
-          <Link
-            href="/?categories=1"
-            className="flex flex-col items-center gap-0.5 text-stone-600 hover:text-[#fa9d26] transition active:scale-95"
-          >
-            <Grid className="h-4 w-4" />
-            <span className="text-[10px] font-bold">Categories</span>
-          </Link>
+        {step === 'new' && (
+          <form onSubmit={createNew} className="space-y-3">
+            <p className="text-sm font-semibold text-stone-900">Tell us a little about you</p>
+            <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Full name" autoComplete="name" maxLength={80} className={inputCls} aria-label="Full name" />
+            <input value={location} onChange={(e) => setLocation(e.target.value)} placeholder="Location (optional), e.g. Lugbe, Abuja" maxLength={120} className={inputCls} aria-label="Location" />
+            <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="Email address (optional)" autoComplete="email" maxLength={120} className={inputCls} aria-label="Email address" />
+            {error && <p className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs font-semibold text-red-700">{error}</p>}
+            <button
+              type="submit"
+              disabled={busy}
+              className="w-full rounded-xl bg-[#fa9d26] py-3 text-sm font-bold text-white transition hover:bg-[#e68c1d] disabled:opacity-60"
+            >
+              {busy ? 'Saving…' : 'Continue'}
+            </button>
+            <button type="button" onClick={() => setStep('choose')} className="text-xs font-semibold text-stone-500 hover:text-stone-900">
+              ← Back
+            </button>
+          </form>
+        )}
+      </div>
 
-          {/* 3. Shop */}
-          <Link
-            href="/"
-            className="flex flex-col items-center gap-0.5 text-stone-600 hover:text-[#fa9d26] transition active:scale-95"
-          >
-            <Home className="h-4 w-4" />
-            <span className="text-[10px] font-bold">Shop</span>
-          </Link>
-
-          {/* 4. Request (where Track was, Track is now under Me) */}
-          <Link
-            href="/?request=1"
-            className="flex flex-col items-center gap-0.5 text-stone-600 hover:text-[#fa9d26] transition active:scale-95"
-          >
-            <PackagePlus className="h-4 w-4 text-[#fa9d26]" />
-            <span className="text-[10px] font-bold">Request</span>
-          </Link>
-
-          {/* 5. Cart */}
-          <Link
-            href="/?openCart=1"
-            className="relative flex flex-col items-center gap-0.5 text-stone-900 hover:text-[#fa9d26] transition active:scale-95"
-          >
-            <ShoppingBag className="h-4 w-4 text-[#fa9d26]" />
-            <span className="text-[10px] font-bold">Cart</span>
-          </Link>
-        </div>
-      </nav>
+      <p className="mt-4 flex items-start justify-center gap-1.5 text-center text-xs leading-relaxed text-stone-500">
+        <Lock className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+        <span>
+          We only use your number to find your orders and saved products. Your orders are shown only after you confirm one of your order numbers, and your number is never shown in full.
+        </span>
+      </p>
+      <div className="mt-6 flex justify-center gap-4 text-xs font-semibold">
+        <Link href="/" className="text-[#b86200] hover:underline">
+          Explore Products
+        </Link>
+        <a href={whatsappHref} target="_blank" rel="noopener noreferrer" className="text-stone-600 hover:text-stone-900">
+          Need help? WhatsApp us
+        </a>
+      </div>
     </div>
+  );
+}
+
+function PersonalInfo({
+  fallbackName,
+  fallbackLocation,
+  displayPhone,
+  latestOrder,
+  whatsappHref,
+}: {
+  fallbackName: string | null;
+  fallbackLocation: string | null;
+  displayPhone: string | null;
+  latestOrder?: Preorder;
+  whatsappHref: string;
+}) {
+  const wl = useWishlist();
+  const [name, setName] = useState(wl.name || fallbackName || '');
+  const [location, setLocation] = useState(wl.location || fallbackLocation || '');
+  const [email, setEmail] = useState(wl.email || '');
+  const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState<{ tone: 'ok' | 'error'; text: string } | null>(null);
+
+  async function save(e: React.FormEvent) {
+    e.preventDefault();
+    setNotice(null);
+    setBusy(true);
+    try {
+      if (!wl.linked) {
+        // This device placed an order: confirm with that order before saving details
+        if (latestOrder?.customer_phone && latestOrder.id) {
+          await verifyWithOrder(latestOrder.customer_phone, latestOrder.id);
+        } else {
+          openWishlistSignup();
+          setBusy(false);
+          return;
+        }
+      }
+      await updateAccountProfile({ name: name.trim(), location: location.trim(), email: email.trim() });
+      setNotice({ tone: 'ok', text: 'Your details have been saved.' });
+    } catch (err) {
+      const m = err instanceof Error ? err.message : '';
+      setNotice({ tone: 'error', text: m && m !== 'not_linked' ? m : 'Could not save your details. Please try again.' });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <section className="space-y-4">
+      <h2 className="text-xl font-bold tracking-tight text-stone-900">Personal Information</h2>
+      <form onSubmit={save} className={`${cardCls} space-y-4 p-5 sm:p-6`}>
+        <div className="grid gap-4 sm:grid-cols-2">
+          <label className="block">
+            <span className="text-xs font-semibold text-stone-700">Full name</span>
+            <input value={name} onChange={(e) => setName(e.target.value)} maxLength={80} autoComplete="name" className={`${inputCls} mt-1`} />
+          </label>
+          <div>
+            <span className="text-xs font-semibold text-stone-700">Phone number</span>
+            <div className="mt-1 flex items-center justify-between gap-2 rounded-xl border border-stone-200 px-3.5 py-2.5 text-sm text-stone-900">
+              <span>{wl.phoneMasked || displayPhone || 'Not provided'}</span>
+              {wl.verified ? (
+                <span className="inline-flex items-center gap-0.5 text-[11px] font-bold text-emerald-700">
+                  <ShieldCheck className="h-3.5 w-3.5" /> Verified
+                </span>
+              ) : (
+                <Lock className="h-3.5 w-3.5 text-stone-400" />
+              )}
+            </div>
+          </div>
+          <label className="block">
+            <span className="text-xs font-semibold text-stone-700">Location</span>
+            <input
+              value={location}
+              onChange={(e) => setLocation(e.target.value)}
+              maxLength={120}
+              placeholder="e.g. Lugbe, Abuja"
+              autoComplete="address-level2"
+              className={`${inputCls} mt-1`}
+            />
+          </label>
+          <label className="block">
+            <span className="text-xs font-semibold text-stone-700">
+              Email address <span className="font-normal text-stone-400">(optional)</span>
+            </span>
+            <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} maxLength={120} autoComplete="email" className={`${inputCls} mt-1`} />
+          </label>
+        </div>
+
+        {notice && (
+          <p
+            className={`rounded-lg border px-3 py-2 text-xs font-semibold ${
+              notice.tone === 'ok' ? 'border-emerald-200 bg-emerald-50 text-emerald-800' : 'border-red-200 bg-red-50 text-red-700'
+            }`}
+          >
+            {notice.text}
+          </p>
+        )}
+
+        <div className="flex flex-col gap-3 border-t border-stone-100 pt-4 sm:flex-row sm:items-center sm:justify-between">
+          <p className="text-xs text-stone-500">
+            To change your phone number, please{' '}
+            <a href={whatsappHref} target="_blank" rel="noopener noreferrer" className="font-semibold text-[#b86200] hover:underline">
+              chat with us on WhatsApp
+            </a>{' '}
+            so we can verify the new number.
+          </p>
+          <button
+            type="submit"
+            disabled={busy}
+            className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-xl bg-[#fa9d26] px-5 py-2.5 text-sm font-bold text-white transition hover:bg-[#e68c1d] disabled:opacity-60"
+          >
+            <Pencil className="h-4 w-4" />
+            {busy ? 'Saving…' : 'Save changes'}
+          </button>
+        </div>
+        <p className="text-[11px] text-stone-400">
+          Updating your details here doesn&apos;t change orders you&apos;ve already placed.
+        </p>
+      </form>
+    </section>
   );
 }
