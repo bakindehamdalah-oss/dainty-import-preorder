@@ -16,6 +16,7 @@ import {
   Home,
   LayoutDashboard,
   Lock,
+  Mail,
   MapPin,
   Maximize2,
   MessageCircle,
@@ -46,8 +47,9 @@ import { shopThumbProps } from '../../lib/shopImage';
 import {
   fetchAccountOrders,
   openWishlistSignup,
-  registerWishlist,
+  sendEmailLoginCode,
   updateAccountProfile,
+  verifyEmailLoginCode,
   useWishlist,
   verifyWithOrder,
 } from '../../lib/wishlist';
@@ -405,7 +407,9 @@ export default function MePage() {
     ? `https://wa.me/${whatsappNumber.replace(/[^0-9]/g, '')}?text=Hello%20Dainty%20Import`
     : 'https://wa.me/?text=Hello%20Dainty%20Import';
 
-  const showWelcome = !loading && wl.ready && !wl.linked && orders.length === 0;
+  // Show the sign-in screen to new visitors, and ask new email accounts for their name once
+  const needsProfile = wl.ready && wl.linked && wl.emailVerified && !wl.name;
+  const showWelcome = (!loading && wl.ready && !wl.linked && orders.length === 0) || needsProfile;
 
   function go(next: Section) {
     setSection(next);
@@ -833,6 +837,7 @@ export default function MePage() {
                   </button>
                 </div>
 
+                {!wl.emailVerified && <EmailSignInCard />}
                 {!wl.verified && <VerifyCard compact />}
 
                 {/* Recent orders */}
@@ -1128,6 +1133,7 @@ function toFullPhone(local: string) {
 
 /** Phone + order number check for customers who have ordered before */
 function VerifyCard({ compact = false, initialPhone = '' }: { compact?: boolean; initialPhone?: string }) {
+  const wl = useWishlist();
   const [open, setOpen] = useState(!compact);
   const [phone, setPhone] = useState(initialPhone);
   const [orderId, setOrderId] = useState('');
@@ -1157,8 +1163,14 @@ function VerifyCard({ compact = false, initialPhone = '' }: { compact?: boolean;
             <ShieldCheck className="h-5 w-5" />
           </span>
           <div>
-            <div className="text-sm font-semibold text-stone-900">Missing orders or using a new phone?</div>
-            <div className="text-xs text-stone-500">Confirm your number with an order number to see all your orders here.</div>
+            <div className="text-sm font-semibold text-stone-900">
+              {wl.emailVerified ? 'Ordered from us before?' : 'Missing orders or using a new phone?'}
+            </div>
+            <div className="text-xs text-stone-500">
+              {wl.emailVerified
+                ? 'Link your past orders once with your phone number and an order number. They will show here every time you sign in.'
+                : 'Confirm your number with an order number to see all your orders here.'}
+            </div>
           </div>
         </div>
         <button
@@ -1166,7 +1178,7 @@ function VerifyCard({ compact = false, initialPhone = '' }: { compact?: boolean;
           onClick={() => setOpen(true)}
           className="shrink-0 rounded-xl border border-[#fa9d26] px-4 py-2 text-xs font-bold text-[#b86200] transition hover:bg-orange-50"
         >
-          Confirm my number
+          {wl.emailVerified ? 'Link my orders' : 'Confirm my number'}
         </button>
       </div>
     );
@@ -1200,32 +1212,189 @@ function VerifyCard({ compact = false, initialPhone = '' }: { compact?: boolean;
   );
 }
 
+/** One-time code sent to the customer's email. Links this device to their account. */
+function EmailLogin({ initialEmail = '', onBack }: { initialEmail?: string; onBack?: () => void }) {
+  const [step, setStep] = useState<'email' | 'code'>('email');
+  const [email, setEmail] = useState(initialEmail);
+  const [code, setCode] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [info, setInfo] = useState<string | null>(null);
+  const [cooldown, setCooldown] = useState(0);
+
+  useEffect(() => {
+    if (cooldown <= 0) return;
+    const t = setTimeout(() => setCooldown((c) => c - 1), 1000);
+    return () => clearTimeout(t);
+  }, [cooldown]);
+
+  async function send(e?: React.FormEvent) {
+    e?.preventDefault();
+    setError(null);
+    setInfo(null);
+    setBusy(true);
+    try {
+      await sendEmailLoginCode(email);
+      setStep('code');
+      setCode('');
+      setCooldown(60);
+      setInfo(`We sent a code to ${email.trim().toLowerCase()}. It can take a minute, and check your spam folder too.`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Something went wrong.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function verify(e: React.FormEvent) {
+    e.preventDefault();
+    setError(null);
+    setBusy(true);
+    try {
+      await verifyEmailLoginCode(email, code);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Something went wrong.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  if (step === 'email') {
+    return (
+      <form onSubmit={send} className="space-y-3">
+        <label htmlFor="login-email" className="text-sm font-semibold text-stone-900">
+          Email address
+        </label>
+        <input
+          id="login-email"
+          type="email"
+          value={email}
+          onChange={(e) => setEmail(e.target.value)}
+          autoComplete="email"
+          inputMode="email"
+          maxLength={120}
+          placeholder="you@example.com"
+          className={inputCls}
+        />
+        {error && <p className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs font-semibold text-red-700">{error}</p>}
+        <button
+          type="submit"
+          disabled={busy || !email.trim()}
+          className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-[#fa9d26] py-3 text-sm font-bold text-white transition hover:bg-[#e68c1d] active:scale-[0.99] disabled:opacity-60"
+        >
+          <Mail className="h-4 w-4" />
+          {busy ? 'Sending code…' : 'Email me a sign-in code'}
+        </button>
+        {onBack && (
+          <button type="button" onClick={onBack} className="text-xs font-semibold text-stone-500 hover:text-stone-900">
+            ← Back
+          </button>
+        )}
+      </form>
+    );
+  }
+
+  return (
+    <form onSubmit={verify} className="space-y-3">
+      <label htmlFor="login-code" className="text-sm font-semibold text-stone-900">
+        Enter the code from your email
+      </label>
+      {info && <p className="text-xs text-stone-600">{info}</p>}
+      <input
+        id="login-code"
+        value={code}
+        onChange={(e) => setCode(e.target.value.replace(/\D/g, '').slice(0, 10))}
+        inputMode="numeric"
+        autoComplete="one-time-code"
+        placeholder="6-digit code"
+        className={`${inputCls} text-center text-lg font-bold tracking-[0.4em]`}
+        aria-label="Sign-in code"
+        autoFocus
+      />
+      {error && <p className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs font-semibold text-red-700">{error}</p>}
+      <button
+        type="submit"
+        disabled={busy || code.length < 6}
+        className="w-full rounded-xl bg-[#fa9d26] py-3 text-sm font-bold text-white transition hover:bg-[#e68c1d] active:scale-[0.99] disabled:opacity-60"
+      >
+        {busy ? 'Checking…' : 'Sign in'}
+      </button>
+      <div className="flex items-center justify-between text-xs font-semibold">
+        <button
+          type="button"
+          onClick={() => {
+            setStep('email');
+            setError(null);
+            setInfo(null);
+          }}
+          className="text-stone-500 hover:text-stone-900"
+        >
+          ← Use a different email
+        </button>
+        <button
+          type="button"
+          onClick={() => void send()}
+          disabled={busy || cooldown > 0}
+          className="text-[#b86200] hover:underline disabled:text-stone-400 disabled:no-underline"
+        >
+          {cooldown > 0 ? `Resend code in ${cooldown}s` : 'Resend code'}
+        </button>
+      </div>
+    </form>
+  );
+}
+
+/** Invite to add email sign-in, so the account works on any device */
+function EmailSignInCard({ initialEmail = '' }: { initialEmail?: string }) {
+  const [open, setOpen] = useState(false);
+  if (!open) {
+    return (
+      <div className={`${cardCls} flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between`}>
+        <div className="flex items-start gap-3">
+          <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-orange-50 text-[#fa9d26]">
+            <Mail className="h-5 w-5" />
+          </span>
+          <div>
+            <div className="text-sm font-semibold text-stone-900">Sign in with your email</div>
+            <div className="text-xs text-stone-500">Get a code by email and use your account on any phone or laptop.</div>
+          </div>
+        </div>
+        <button
+          type="button"
+          onClick={() => setOpen(true)}
+          className="shrink-0 rounded-xl border border-[#fa9d26] px-4 py-2 text-xs font-bold text-[#b86200] transition hover:bg-orange-50"
+        >
+          Sign in with email
+        </button>
+      </div>
+    );
+  }
+  return (
+    <div className={`${cardCls} p-4 sm:p-5`}>
+      <EmailLogin initialEmail={initialEmail} onBack={() => setOpen(false)} />
+    </div>
+  );
+}
+
 function WelcomeGate({ whatsappHref }: { whatsappHref: string }) {
-  const [step, setStep] = useState<'phone' | 'choose' | 'existing' | 'new'>('phone');
-  const [phone, setPhone] = useState('');
+  const wl = useWishlist();
+  const [step, setStep] = useState<'email' | 'existing'>('email');
   const [error, setError] = useState<string | null>(null);
   const [name, setName] = useState('');
   const [location, setLocation] = useState('');
-  const [email, setEmail] = useState('');
   const [busy, setBusy] = useState(false);
+  const needsProfile = wl.linked && wl.emailVerified && !wl.name;
 
-  function next(e: React.FormEvent) {
-    e.preventDefault();
-    const d = phone.replace(/\D/g, '');
-    if (d.length < 10 || d.length > 13) return setError('Please enter a valid phone number.');
-    setError(null);
-    setStep('choose');
-  }
-
-  async function createNew(e: React.FormEvent) {
+  async function saveProfile(e: React.FormEvent) {
     e.preventDefault();
     setError(null);
     if (name.trim().length < 2) return setError('Please enter your full name.');
     setBusy(true);
     try {
-      await registerWishlist({ name: name.trim(), phone: toFullPhone(phone), email: email.trim(), location: location.trim() });
+      await updateAccountProfile({ name: name.trim(), location: location.trim(), email: wl.email || '' });
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Something went wrong.');
+      const m = err instanceof Error ? err.message : '';
+      setError(m && m !== 'not_linked' ? m : 'Could not save your details. Please try again.');
     } finally {
       setBusy(false);
     }
@@ -1237,75 +1406,24 @@ function WelcomeGate({ whatsappHref }: { whatsappHref: string }) {
         <span className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-orange-50 text-[#fa9d26]">
           <User className="h-7 w-7" />
         </span>
-        <h2 className="mt-4 text-2xl font-bold tracking-tight text-stone-900">Welcome to Dainty Import</h2>
-        <p className="mt-1.5 text-sm text-stone-600">Enter your phone number to access your orders and saved products.</p>
+        <h2 className="mt-4 text-2xl font-bold tracking-tight text-stone-900">
+          {needsProfile ? 'Almost done' : 'Welcome to Dainty Import'}
+        </h2>
+        <p className="mt-1.5 text-sm text-stone-600">
+          {needsProfile
+            ? 'Tell us your name so we know who we are shipping to.'
+            : 'Sign in with your email to see your orders and saved products on any device.'}
+        </p>
       </div>
 
       <div className={`${cardCls} mt-6 p-5 shadow-[0_1px_3px_rgba(0,0,0,0.04)] sm:p-6`}>
-        {step === 'phone' && (
-          <form onSubmit={next} className="space-y-3">
-            <label htmlFor="welcome-phone" className="text-sm font-semibold text-stone-900">
-              Phone number
-            </label>
-            <PhoneInput id="welcome-phone" value={phone} onChange={setPhone} />
-            {error && <p className="text-xs font-semibold text-red-600">{error}</p>}
-            <button
-              type="submit"
-              className="w-full rounded-xl bg-[#fa9d26] py-3 text-sm font-bold text-white transition hover:bg-[#e68c1d] active:scale-[0.99]"
-            >
-              Continue
-            </button>
-          </form>
-        )}
-
-        {step === 'choose' && (
-          <div className="space-y-3">
-            <p className="text-sm font-semibold text-stone-900">Have you ordered from Dainty Import before?</p>
-            <button
-              type="button"
-              onClick={() => setStep('existing')}
-              className="flex w-full items-center gap-3 rounded-xl border border-stone-200 p-4 text-left transition hover:border-[#fa9d26]"
-            >
-              <Package className="h-5 w-5 text-[#fa9d26]" />
-              <div>
-                <div className="text-sm font-semibold text-stone-900">Yes, I have an order</div>
-                <div className="text-xs text-stone-500">Bring back your orders and wishlist</div>
-              </div>
-              <ChevronRight className="ml-auto h-4 w-4 text-stone-400" />
-            </button>
-            <button
-              type="button"
-              onClick={() => setStep('new')}
-              className="flex w-full items-center gap-3 rounded-xl border border-stone-200 p-4 text-left transition hover:border-[#fa9d26]"
-            >
-              <Heart className="h-5 w-5 text-[#fa9d26]" />
-              <div>
-                <div className="text-sm font-semibold text-stone-900">No, I&apos;m new here</div>
-                <div className="text-xs text-stone-500">Start a wishlist without ordering</div>
-              </div>
-              <ChevronRight className="ml-auto h-4 w-4 text-stone-400" />
-            </button>
-            <button type="button" onClick={() => setStep('phone')} className="text-xs font-semibold text-stone-500 hover:text-stone-900">
-              ← Change number
-            </button>
-          </div>
-        )}
-
-        {step === 'existing' && (
-          <div className="space-y-2">
-            <VerifyCard initialPhone={phone} />
-            <button type="button" onClick={() => setStep('choose')} className="text-xs font-semibold text-stone-500 hover:text-stone-900">
-              ← Back
-            </button>
-          </div>
-        )}
-
-        {step === 'new' && (
-          <form onSubmit={createNew} className="space-y-3">
-            <p className="text-sm font-semibold text-stone-900">Tell us a little about you</p>
+        {needsProfile ? (
+          <form onSubmit={saveProfile} className="space-y-3">
+            <p className="flex items-center gap-1.5 text-xs font-semibold text-emerald-700">
+              <ShieldCheck className="h-4 w-4" /> Signed in as {wl.email}
+            </p>
             <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Full name" autoComplete="name" maxLength={80} className={inputCls} aria-label="Full name" />
             <input value={location} onChange={(e) => setLocation(e.target.value)} placeholder="Location (optional), e.g. Lugbe, Abuja" maxLength={120} className={inputCls} aria-label="Location" />
-            <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="Email address (optional)" autoComplete="email" maxLength={120} className={inputCls} aria-label="Email address" />
             {error && <p className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs font-semibold text-red-700">{error}</p>}
             <button
               type="submit"
@@ -1314,17 +1432,31 @@ function WelcomeGate({ whatsappHref }: { whatsappHref: string }) {
             >
               {busy ? 'Saving…' : 'Continue'}
             </button>
-            <button type="button" onClick={() => setStep('choose')} className="text-xs font-semibold text-stone-500 hover:text-stone-900">
-              ← Back
-            </button>
           </form>
+        ) : step === 'email' ? (
+          <div className="space-y-4">
+            <EmailLogin />
+            <div className="border-t border-stone-100 pt-3 text-center text-xs text-stone-500">
+              Ordered before but can&apos;t use your email?{' '}
+              <button type="button" onClick={() => setStep('existing')} className="font-semibold text-[#b86200] hover:underline">
+                Use your phone and order number
+              </button>
+            </div>
+          </div>
+        ) : (
+          <div className="space-y-2">
+            <VerifyCard />
+            <button type="button" onClick={() => setStep('email')} className="text-xs font-semibold text-stone-500 hover:text-stone-900">
+              ← Sign in with email instead
+            </button>
+          </div>
         )}
       </div>
 
       <p className="mt-4 flex items-start justify-center gap-1.5 text-center text-xs leading-relaxed text-stone-500">
         <Lock className="mt-0.5 h-3.5 w-3.5 shrink-0" />
         <span>
-          We only use your number to find your orders and saved products. Your orders are shown only after you confirm one of your order numbers, and your number is never shown in full.
+          We only use your email to sign you in. Your orders are shown only after you confirm one of your order numbers, and your phone number is never shown in full.
         </span>
       </p>
       <div className="mt-6 flex justify-center gap-4 text-xs font-semibold">
@@ -1374,7 +1506,7 @@ function PersonalInfo({
           return;
         }
       }
-      await updateAccountProfile({ name: name.trim(), location: location.trim(), email: email.trim() });
+      await updateAccountProfile({ name: name.trim(), location: location.trim(), email: wl.emailVerified ? wl.email || '' : email.trim() });
       setNotice({ tone: 'ok', text: 'Your details have been saved.' });
     } catch (err) {
       const m = err instanceof Error ? err.message : '';
@@ -1417,12 +1549,24 @@ function PersonalInfo({
               className={`${inputCls} mt-1`}
             />
           </label>
-          <label className="block">
-            <span className="text-xs font-semibold text-stone-700">
-              Email address <span className="font-normal text-stone-400">(optional)</span>
-            </span>
-            <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} maxLength={120} autoComplete="email" className={`${inputCls} mt-1`} />
-          </label>
+          {wl.emailVerified ? (
+            <div>
+              <span className="text-xs font-semibold text-stone-700">Email address</span>
+              <div className="mt-1 flex items-center justify-between gap-2 rounded-xl border border-stone-200 px-3.5 py-2.5 text-sm text-stone-900">
+                <span className="truncate">{wl.email}</span>
+                <span className="inline-flex shrink-0 items-center gap-0.5 text-[11px] font-bold text-emerald-700">
+                  <ShieldCheck className="h-3.5 w-3.5" /> Sign-in email
+                </span>
+              </div>
+            </div>
+          ) : (
+            <label className="block">
+              <span className="text-xs font-semibold text-stone-700">
+                Email address <span className="font-normal text-stone-400">(optional)</span>
+              </span>
+              <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} maxLength={120} autoComplete="email" className={`${inputCls} mt-1`} />
+            </label>
+          )}
         </div>
 
         {notice && (
@@ -1456,6 +1600,7 @@ function PersonalInfo({
           Updating your details here doesn&apos;t change orders you&apos;ve already placed.
         </p>
       </form>
+      {!wl.emailVerified && <EmailSignInCard initialEmail={wl.email || email} />}
     </section>
   );
 }

@@ -167,7 +167,11 @@ function SignupForm({ pendingProductId }: { pendingProductId: string | null }) {
                 {busy ? 'Saving…' : pendingProductId ? 'Save to Wishlist' : 'Create Wishlist'}
               </button>
               <p className="text-center text-[11px] leading-relaxed text-stone-500">
-                Ordered with us before? Open My Account and confirm your number with an order number to bring back your orders and wishlist.
+                Already have an account?{' '}
+                <a href="/me" onClick={closeWishlistSignup} className="font-semibold text-[#b86200] hover:underline">
+                  Sign in with your email
+                </a>{' '}
+                in My Account to bring back your orders and wishlist.
               </p>
             </form>
           </div>

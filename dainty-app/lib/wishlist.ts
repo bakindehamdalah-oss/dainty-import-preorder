@@ -1,7 +1,7 @@
 'use client';
 
 import { useSyncExternalStore } from 'react';
-import { supabase } from './supabase';
+import { createCustomerAuthClient, supabase } from './supabase';
 
 // Wishlist identity: this browser keeps a long random secret. Only its hash is
 // stored in Supabase, and every wishlist call must present it, so a wishlist
@@ -20,6 +20,7 @@ export type WishlistState = {
   location: string | null;
   email: string | null;
   verified: boolean;
+  emailVerified: boolean;
   items: WishlistEntry[];
   ids: Set<string>;
   signupOpen: boolean;
@@ -37,6 +38,7 @@ let state: WishlistState = {
   location: null,
   email: null,
   verified: false,
+  emailVerified: false,
   items: [],
   ids: new Set(),
   signupOpen: false,
@@ -70,6 +72,7 @@ function saveCache() {
         phoneMasked: state.phoneMasked,
         location: state.location,
         verified: state.verified,
+        emailVerified: state.emailVerified,
         items: state.items,
       })
     );
@@ -108,12 +111,13 @@ type MeResponse = {
   location?: string | null;
   email?: string | null;
   verified?: boolean;
+  email_verified?: boolean;
   items: WishlistEntry[];
 } | null;
 
 function applyMe(me: MeResponse) {
   if (!me) {
-    emit({ linked: false, name: null, phoneHint: null, phoneMasked: null, location: null, email: null, verified: false, items: [], ready: true });
+    emit({ linked: false, name: null, phoneHint: null, phoneMasked: null, location: null, email: null, verified: false, emailVerified: false, items: [], ready: true });
   } else {
     emit({
       linked: true,
@@ -123,6 +127,7 @@ function applyMe(me: MeResponse) {
       location: me.location ?? null,
       email: me.email ?? null,
       verified: !!me.verified,
+      emailVerified: !!me.email_verified,
       items: me.items || [],
       ready: true,
     });
@@ -145,6 +150,7 @@ export async function initWishlist() {
         phoneMasked: c.phoneMasked || c.phoneHint || null,
         location: c.location || null,
         verified: !!c.verified,
+        emailVerified: !!c.emailVerified,
         items: Array.isArray(c.items) ? c.items : [],
       });
     }
@@ -283,7 +289,7 @@ export async function forgetWishlistDevice() {
     localStorage.removeItem(TOKEN_KEY);
     localStorage.removeItem(CACHE_KEY);
   } catch {}
-  emit({ linked: false, name: null, phoneHint: null, phoneMasked: null, location: null, email: null, verified: false, items: [] });
+  emit({ linked: false, name: null, phoneHint: null, phoneMasked: null, location: null, email: null, verified: false, emailVerified: false, items: [] });
 }
 
 /** Prove a phone number with one of its order numbers. Links this device to that customer. */
@@ -303,10 +309,74 @@ export async function verifyWithOrder(phone: string, orderId: string) {
     throw new Error('Something went wrong. Please try again.');
   }
   const res = data as (MeResponse & { error?: string }) | null;
+  if (res?.error === 'use_email') {
+    throw new Error('This account signs in with email. Please use "Sign in with email" and enter the code we send you.');
+  }
+  if (res?.error === 'phone_in_use') {
+    throw new Error('This phone number is already linked to a different email account. Please chat with us on WhatsApp for help.');
+  }
+  if (res?.error === 'other_phone') {
+    throw new Error('Your account is already linked to a different phone number. Please chat with us on WhatsApp to change it.');
+  }
   if (!res || res.error) {
     throw new Error('That order number doesn\'t match this phone number. Check your order confirmation and try again.');
   }
   applyMe(res);
+}
+
+// ---------------------------------------------------------------------
+// Email code sign-in (Supabase Auth one-time code). The auth session lives
+// only in memory for a moment: it proves the email, links this device, then
+// is discarded. The device secret stays the customer's identity afterwards.
+// ---------------------------------------------------------------------
+let customerAuth: ReturnType<typeof createCustomerAuthClient> | null = null;
+function getCustomerAuth() {
+  if (!customerAuth) customerAuth = createCustomerAuthClient();
+  return customerAuth;
+}
+
+const EMAIL_RE = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
+
+/** Send a one-time sign-in code to this email address. */
+export async function sendEmailLoginCode(email: string) {
+  const clean = email.trim().toLowerCase();
+  if (!EMAIL_RE.test(clean) || clean.length > 120) throw new Error('Please enter a valid email address.');
+  const { error } = await getCustomerAuth().auth.signInWithOtp({ email: clean, options: { shouldCreateUser: true } });
+  if (error) {
+    const m = `${error.message || ''} ${(error as { code?: string }).code || ''}`;
+    if (error.status === 429 || /rate limit|too many|security purposes/i.test(m)) {
+      throw new Error('Too many codes requested. Please wait a minute and try again.');
+    }
+    if (/signups? not allowed|otp_disabled|email.*disabled/i.test(m)) {
+      throw new Error('Email sign-in isn\'t switched on yet. Please chat with us on WhatsApp for now.');
+    }
+    throw new Error('We couldn\'t send the code. Please check the email address and try again.');
+  }
+}
+
+/** Check the code from the email, then link this device to that email account. */
+export async function verifyEmailLoginCode(email: string, code: string) {
+  const clean = email.trim().toLowerCase();
+  const token = code.replace(/\s/g, '');
+  if (!/^[0-9]{6,10}$/.test(token)) throw new Error('Please enter the code from the email.');
+  const deviceToken = getToken(true);
+  if (!deviceToken) throw new Error('Your browser is blocking storage, so we cannot remember you on this device.');
+  const auth = getCustomerAuth();
+  const { error: otpError } = await auth.auth.verifyOtp({ email: clean, token, type: 'email' });
+  if (otpError) {
+    if (otpError.status === 429) throw new Error('Too many tries. Please wait a minute and try again.');
+    throw new Error('That code is wrong or has expired. Check the latest email or send a new code.');
+  }
+  try {
+    const { data, error } = await auth.rpc('account_email_link', { p_token: deviceToken });
+    if (error) {
+      if (isMissingSetup(error)) throw new Error('Email sign-in isn\'t ready yet. Please try again later.');
+      throw new Error('Something went wrong signing you in. Please try again.');
+    }
+    applyMe(data as MeResponse);
+  } finally {
+    await auth.auth.signOut({ scope: 'local' }).catch(() => {});
+  }
 }
 
 /** Update name, location and email for this device's customer. */

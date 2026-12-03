@@ -45,7 +45,7 @@ function hasVariants(p: WishProduct) {
 
 export default function MyWishlist() {
   const router = useRouter();
-  const { ready, linked, verified, items } = useWishlist();
+  const { ready, linked, verified, emailVerified, email, items } = useWishlist();
   const [products, setProducts] = useState<Record<string, WishProduct>>({});
   const [loadedIds, setLoadedIds] = useState<string>('');
   const [linkUrl, setLinkUrl] = useState<string | null>(null);
@@ -271,7 +271,9 @@ export default function MyWishlist() {
               <button
                 type="button"
                 onClick={() => {
-                  const msg = verified
+                  const msg = emailVerified
+                    ? `Sign out on this device? You can sign back in any time with a code sent to ${email || 'your email'}.`
+                    : verified
                     ? 'Sign out on this phone? You can come back any time by confirming your phone number with one of your order numbers.'
                     : 'Sign out of your wishlist on this phone? If this is the only phone with your wishlist, you will not be able to get these saved items back. To keep them, first use "Open on another device".';
                   if (window.confirm(msg)) {
