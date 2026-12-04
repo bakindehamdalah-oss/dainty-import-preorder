@@ -19,6 +19,7 @@ import {
   Mail,
   MapPin,
   Maximize2,
+  Menu,
   MessageCircle,
   Package,
   PackagePlus,
@@ -142,6 +143,7 @@ export default function MePage() {
   const [orders, setOrders] = useState<Preorder[]>([]);
   const [loading, setLoading] = useState(true);
   const [section, setSection] = useState<Section>('overview');
+  const [menuOpen, setMenuOpen] = useState(false);
   const [activeTab, setActiveTab] = useState<'all' | 'transit' | 'delivered' | 'unpaid'>('all');
   const [zoomedImage, setZoomedImage] = useState<string | null>(null);
 
@@ -167,6 +169,21 @@ export default function MePage() {
   const [signInError, setSignInError] = useState<string | null>(null);
 
   // Coming back from Google sign-in: finish linking this device to the account
+  // Mobile side menu: close with Escape and stop the page scrolling behind it
+  useEffect(() => {
+    if (!menuOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setMenuOpen(false);
+    };
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    window.addEventListener('keydown', onKey);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [menuOpen]);
+
   useEffect(() => {
     if (!hasSignInReturn()) return;
     let active = true;
@@ -441,6 +458,7 @@ export default function MePage() {
 
   function go(next: Section) {
     setSection(next);
+    setMenuOpen(false);
     if (typeof window !== 'undefined') window.scrollTo({ top: 0, behavior: 'smooth' });
   }
 
@@ -451,6 +469,33 @@ export default function MePage() {
     { id: 'profile', label: 'Personal Information', icon: <User className="h-4 w-4" /> },
     { id: 'support', label: 'Contact Support', icon: <MessageCircle className="h-4 w-4" /> },
   ];
+
+  const accountNav = (
+    <nav className="flex flex-col gap-1" aria-label="Account sections">
+      {navItems.map((n) => {
+        const active = section === n.id;
+        return (
+          <button
+            key={n.id}
+            type="button"
+            onClick={() => go(n.id)}
+            aria-current={active ? 'page' : undefined}
+            className={`flex w-full items-center gap-2 whitespace-nowrap rounded-xl px-3 py-2.5 text-sm font-semibold transition ${
+              active ? 'bg-orange-50 text-[#b86200]' : 'bg-white text-stone-700 hover:bg-stone-50 hover:text-stone-900'
+            }`}
+          >
+            <span className={active ? '' : 'text-[#fa9d26]'}>{n.icon}</span>
+            <span>{n.label}</span>
+            {typeof n.count === 'number' && n.count > 0 && (
+              <span className={`ml-auto rounded-full px-1.5 text-[10px] font-bold ${active ? 'bg-[#fa9d26] text-white' : 'bg-orange-50 text-[#b86200]'}`}>
+                {n.count}
+              </span>
+            )}
+          </button>
+        );
+      })}
+    </nav>
+  );
 
   function renderOrderCard(order: Preorder) {
     const orderDate = order.created_at
@@ -757,41 +802,54 @@ export default function MePage() {
         <WelcomeGate whatsappHref={whatsappHref} />
       ) : (
         <div className="mx-auto max-w-6xl px-4 py-5 sm:px-6 sm:py-8 lg:grid lg:grid-cols-[230px_minmax(0,1fr)] lg:gap-8">
-          {/* Account navigation: sidebar on desktop, scrollable tabs on mobile */}
-          <aside className="lg:sticky lg:top-24 lg:self-start">
-            <div className="-mx-4 mb-5 overflow-x-auto px-4 lg:mx-0 lg:mb-0 lg:overflow-visible lg:px-0">
-              <nav className="flex gap-2 lg:flex-col lg:gap-1" aria-label="Account sections">
-                {navItems.map((n) => {
-                  const active = section === n.id;
-                  return (
-                    <button
-                      key={n.id}
-                      type="button"
-                      onClick={() => go(n.id)}
-                      aria-current={active ? 'page' : undefined}
-                      className={`inline-flex shrink-0 items-center gap-2 whitespace-nowrap rounded-full border px-3.5 py-2 text-xs font-semibold transition lg:w-full lg:rounded-xl lg:border-transparent lg:px-3 lg:py-2.5 lg:text-sm ${
-                        active
-                          ? 'border-[#fa9d26] bg-[#fa9d26] text-white lg:bg-orange-50 lg:text-[#b86200]'
-                          : 'border-stone-200 bg-white text-stone-700 hover:border-[#fa9d26]/50 hover:text-stone-900'
-                      }`}
-                    >
-                      <span className={active ? '' : 'text-[#fa9d26]'}>{n.icon}</span>
-                      <span>{n.label}</span>
-                      {typeof n.count === 'number' && n.count > 0 && (
-                        <span
-                          className={`ml-auto rounded-full px-1.5 text-[10px] font-bold ${
-                            active ? 'bg-white/25 lg:bg-[#fa9d26] lg:text-white' : 'bg-orange-50 text-[#b86200]'
-                          }`}
-                        >
-                          {n.count}
-                        </span>
-                      )}
-                    </button>
-                  );
-                })}
-              </nav>
-            </div>
+          {/* Account navigation: sidebar on desktop, slide-out side menu on mobile */}
+          <div className="mb-5 lg:hidden">
+            <button
+              type="button"
+              onClick={() => setMenuOpen(true)}
+              aria-expanded={menuOpen}
+              aria-controls="account-menu"
+              className="flex w-full items-center gap-3 rounded-xl border border-stone-200 bg-white px-3.5 py-3 text-left shadow-sm transition hover:border-[#fa9d26]/50"
+            >
+              <Menu className="h-5 w-5 text-[#fa9d26]" />
+              <span className="flex-1 text-sm font-semibold text-stone-900">
+                {navItems.find((n) => n.id === section)?.label}
+              </span>
+              <span className="text-xs font-semibold text-stone-500">Menu</span>
+            </button>
+          </div>
+
+          <aside className="hidden lg:sticky lg:top-24 lg:block lg:self-start">
+            {accountNav}
           </aside>
+
+          {menuOpen && (
+            <div className="fixed inset-0 z-[60] lg:hidden" role="dialog" aria-modal="true" aria-label="Account menu">
+              <button
+                type="button"
+                className="absolute inset-0 h-full w-full bg-black/40 backdrop-blur-[1px]"
+                onClick={() => setMenuOpen(false)}
+                aria-label="Close menu"
+              />
+              <div
+                id="account-menu"
+                className="account-menu-panel absolute inset-y-0 left-0 flex w-[78%] max-w-[300px] flex-col overflow-y-auto bg-white p-4 shadow-2xl"
+              >
+                <div className="mb-4 flex items-center justify-between">
+                  <p className="text-sm font-bold text-stone-900">My Account</p>
+                  <button
+                    type="button"
+                    onClick={() => setMenuOpen(false)}
+                    className="flex h-8 w-8 items-center justify-center rounded-full text-stone-500 transition hover:bg-stone-100 hover:text-stone-900"
+                    aria-label="Close menu"
+                  >
+                    <X className="h-5 w-5" />
+                  </button>
+                </div>
+                {accountNav}
+              </div>
+            </div>
+          )}
 
           <main className="min-w-0 space-y-5">
             {section === 'overview' && (

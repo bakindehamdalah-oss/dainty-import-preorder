@@ -34,3 +34,15 @@ body {
   padding: 0;
   -webkit-text-size-adjust: 100%;
 }
+
+/* My Account mobile side menu */
+@keyframes account-menu-in {
+  from { transform: translateX(-100%); }
+  to { transform: translateX(0); }
+}
+.account-menu-panel {
+  animation: account-menu-in 0.22s ease-out;
+}
+@media (prefers-reduced-motion: reduce) {
+  .account-menu-panel { animation: none; }
+}
