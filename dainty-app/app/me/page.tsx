@@ -47,11 +47,16 @@ import { shopThumbProps } from '../../lib/shopImage';
 import {
   fetchAccountOrders,
   openWishlistSignup,
+  registerWishlist,
   sendEmailLoginCode,
   updateAccountProfile,
   verifyEmailLoginCode,
   useWishlist,
   verifyWithOrder,
+  completeSignInReturn,
+  hasSignInReturn,
+  isGoogleSignInEnabled,
+  signInWithGoogle,
 } from '../../lib/wishlist';
 import MyWishlist from './MyWishlist';
 
@@ -158,6 +163,29 @@ export default function MePage() {
 
   // Reorder toast message
   const [reorderNotice, setReorderNotice] = useState<string | null>(null);
+  const [signInBusy, setSignInBusy] = useState(false);
+  const [signInError, setSignInError] = useState<string | null>(null);
+
+  // Coming back from Google sign-in: finish linking this device to the account
+  useEffect(() => {
+    if (!hasSignInReturn()) return;
+    let active = true;
+    const start = setTimeout(() => {
+      if (!active) return;
+      setSignInBusy(true);
+      completeSignInReturn()
+        .catch((err) => {
+          if (active) setSignInError(err instanceof Error ? err.message : 'Sign-in didn\'t finish. Please try again.');
+        })
+        .finally(() => {
+          if (active) setSignInBusy(false);
+        });
+    }, 0);
+    return () => {
+      active = false;
+      clearTimeout(start);
+    };
+  }, []);
 
   // 1. Initial Load of Saved Orders and Reviews
   useEffect(() => {
@@ -286,7 +314,7 @@ export default function MePage() {
 
   // 2. Verified customers: bring in every order placed with their verified number
   useEffect(() => {
-    if (!wl.verified) return;
+    if (!wl.verified && !wl.emailVerified) return;
     let active = true;
     fetchAccountOrders<Preorder>().then((found) => {
       if (!active || found.length === 0) return;
@@ -299,7 +327,7 @@ export default function MePage() {
     return () => {
       active = false;
     };
-  }, [wl.verified]);
+  }, [wl.verified, wl.emailVerified]);
 
   // 3. Add an order to this device by its order number
   async function handleFindOrder(e: React.FormEvent) {
@@ -408,7 +436,7 @@ export default function MePage() {
     : 'https://wa.me/?text=Hello%20Dainty%20Import';
 
   // Show the sign-in screen to new visitors, and ask new email accounts for their name once
-  const needsProfile = wl.ready && wl.linked && wl.emailVerified && !wl.name;
+  const needsProfile = wl.ready && wl.linked && wl.emailVerified && (!wl.name || !wl.phoneMasked);
   const showWelcome = (!loading && wl.ready && !wl.linked && orders.length === 0) || needsProfile;
 
   function go(next: Section) {
@@ -702,6 +730,15 @@ export default function MePage() {
         />
       )}
 
+      {signInError && (
+        <div role="alert" className="mx-auto mt-3 flex max-w-md items-start justify-between gap-3 rounded-xl border border-red-200 bg-red-50 px-4 py-2.5 text-xs font-semibold text-red-700">
+          <span>{signInError}</span>
+          <button type="button" onClick={() => setSignInError(null)} className="shrink-0 text-red-500 hover:text-red-800" aria-label="Dismiss">
+            ✕
+          </button>
+        </div>
+      )}
+
       {reorderNotice && (
         <div className="fixed left-1/2 top-4 z-50 flex -translate-x-1/2 items-center gap-2 rounded-2xl bg-stone-900 px-4 py-2.5 text-xs font-bold text-white shadow-xl">
           <ShoppingBag className="h-4 w-4 text-[#fa9d26]" />
@@ -711,7 +748,7 @@ export default function MePage() {
 
       {header}
 
-      {loading || !wl.ready ? (
+      {loading || !wl.ready || signInBusy ? (
         <div className="py-24 text-center">
           <div className="mx-auto h-8 w-8 animate-spin rounded-full border-2 border-orange-100 border-t-[#fa9d26]" />
           <p className="mt-3 text-xs font-medium text-stone-500">Loading your account...</p>
@@ -838,7 +875,6 @@ export default function MePage() {
                 </div>
 
                 {!wl.emailVerified && <EmailSignInCard />}
-                {!wl.verified && <VerifyCard compact />}
 
                 {/* Recent orders */}
                 <section className="space-y-3">
@@ -915,8 +951,6 @@ export default function MePage() {
                 ) : (
                   <div className="space-y-4">{filteredOrders.map((o) => renderOrderCard(o))}</div>
                 )}
-
-                {!wl.verified && <VerifyCard compact />}
 
                 <form onSubmit={handleFindOrder} className={`${cardCls} p-4`}>
                   <label className="text-sm font-semibold text-stone-900" htmlFor="order-lookup">
@@ -1104,115 +1138,18 @@ function EmptyOrders() {
   );
 }
 
-function PhoneInput({ value, onChange, id }: { value: string; onChange: (v: string) => void; id: string }) {
+function GoogleMark() {
   return (
-    <div className="flex overflow-hidden rounded-xl border border-stone-200 bg-white focus-within:border-[#fa9d26] focus-within:ring-2 focus-within:ring-[#fa9d26]/20">
-      <span className="flex items-center gap-1.5 border-r border-stone-200 px-3 text-sm font-semibold text-stone-800">
-        <span aria-hidden>🇳🇬</span> +234
-      </span>
-      <input
-        id={id}
-        value={value}
-        onChange={(e) => onChange(e.target.value)}
-        inputMode="tel"
-        autoComplete="tel-national"
-        maxLength={16}
-        placeholder="803 123 4567"
-        className="min-w-0 flex-1 bg-white px-3 py-2.5 text-sm text-stone-900 placeholder:text-stone-400 focus:outline-none"
-      />
-    </div>
+    <svg viewBox="0 0 48 48" className="h-4 w-4" aria-hidden>
+      <path fill="#FFC107" d="M43.6 20.5H42V20H24v8h11.3C33.7 32.7 29.2 36 24 36c-6.6 0-12-5.4-12-12s5.4-12 12-12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 12.9 4 4 12.9 4 24s8.9 20 20 20 20-8.9 20-20c0-1.3-.1-2.4-.4-3.5z" />
+      <path fill="#FF3D00" d="M6.3 14.7l6.6 4.8C14.7 15.1 19 12 24 12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 16.3 4 9.7 8.3 6.3 14.7z" />
+      <path fill="#4CAF50" d="M24 44c5.2 0 9.9-2 13.4-5.2l-6.2-5.2C29.2 35.1 26.7 36 24 36c-5.2 0-9.6-3.3-11.3-8l-6.5 5C9.5 39.6 16.2 44 24 44z" />
+      <path fill="#1976D2" d="M43.6 20.5H42V20H24v8h11.3c-.8 2.2-2.2 4.2-4.1 5.6l6.2 5.2C37 39.2 44 34 44 24c0-1.3-.1-2.4-.4-3.5z" />
+    </svg>
   );
 }
 
-function toFullPhone(local: string) {
-  const d = local.replace(/\D/g, '');
-  if (d.startsWith('234')) return d;
-  if (d.startsWith('0')) return '234' + d.slice(1);
-  return '234' + d;
-}
-
-/** Phone + order number check for customers who have ordered before */
-function VerifyCard({ compact = false, initialPhone = '' }: { compact?: boolean; initialPhone?: string }) {
-  const wl = useWishlist();
-  const [open, setOpen] = useState(!compact);
-  const [phone, setPhone] = useState(initialPhone);
-  const [orderId, setOrderId] = useState('');
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  async function submit(e: React.FormEvent) {
-    e.preventDefault();
-    setError(null);
-    if (phone.replace(/\D/g, '').length < 10) return setError('Please enter your phone number.');
-    if (!orderId.trim()) return setError('Please enter one of your order numbers.');
-    setBusy(true);
-    try {
-      await verifyWithOrder(toFullPhone(phone), orderId.trim());
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Something went wrong.');
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  if (!open) {
-    return (
-      <div className={`${cardCls} flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between`}>
-        <div className="flex items-start gap-3">
-          <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-orange-50 text-[#fa9d26]">
-            <ShieldCheck className="h-5 w-5" />
-          </span>
-          <div>
-            <div className="text-sm font-semibold text-stone-900">
-              {wl.emailVerified ? 'Ordered from us before?' : 'Missing orders or using a new phone?'}
-            </div>
-            <div className="text-xs text-stone-500">
-              {wl.emailVerified
-                ? 'Link your past orders once with your phone number and an order number. They will show here every time you sign in.'
-                : 'Confirm your number with an order number to see all your orders here.'}
-            </div>
-          </div>
-        </div>
-        <button
-          type="button"
-          onClick={() => setOpen(true)}
-          className="shrink-0 rounded-xl border border-[#fa9d26] px-4 py-2 text-xs font-bold text-[#b86200] transition hover:bg-orange-50"
-        >
-          {wl.emailVerified ? 'Link my orders' : 'Confirm my number'}
-        </button>
-      </div>
-    );
-  }
-
-  return (
-    <form onSubmit={submit} className={`${cardCls} space-y-3 p-4 sm:p-5`}>
-      <div>
-        <div className="text-sm font-semibold text-stone-900">Confirm it&apos;s you</div>
-        <p className="text-xs text-stone-500">
-          Enter your phone number and any order number you received from us (for example ORD-7K3QX).
-        </p>
-      </div>
-      <PhoneInput id="verify-phone" value={phone} onChange={setPhone} />
-      <input
-        value={orderId}
-        onChange={(e) => setOrderId(e.target.value.toUpperCase())}
-        placeholder="Order number, e.g. ORD-7K3QX"
-        className={inputCls}
-        aria-label="Order number"
-      />
-      {error && <p className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs font-semibold text-red-700">{error}</p>}
-      <button
-        type="submit"
-        disabled={busy}
-        className="w-full rounded-xl bg-[#fa9d26] py-2.5 text-sm font-bold text-white transition hover:bg-[#e68c1d] disabled:opacity-60"
-      >
-        {busy ? 'Checking…' : 'Confirm'}
-      </button>
-    </form>
-  );
-}
-
-/** One-time code sent to the customer's email. Links this device to their account. */
+/** Sign in with Google or a one-time code sent to the customer's email. */
 function EmailLogin({ initialEmail = '', onBack }: { initialEmail?: string; onBack?: () => void }) {
   const [step, setStep] = useState<'email' | 'code'>('email');
   const [email, setEmail] = useState(initialEmail);
@@ -1221,6 +1158,17 @@ function EmailLogin({ initialEmail = '', onBack }: { initialEmail?: string; onBa
   const [error, setError] = useState<string | null>(null);
   const [info, setInfo] = useState<string | null>(null);
   const [cooldown, setCooldown] = useState(0);
+  const [googleOn, setGoogleOn] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    void isGoogleSignInEnabled().then((on) => {
+      if (active) setGoogleOn(on);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   useEffect(() => {
     if (cooldown <= 0) return;
@@ -1259,9 +1207,36 @@ function EmailLogin({ initialEmail = '', onBack }: { initialEmail?: string; onBa
     }
   }
 
+  async function google() {
+    setError(null);
+    setBusy(true);
+    try {
+      await signInWithGoogle();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Something went wrong.');
+      setBusy(false);
+    }
+  }
+
   if (step === 'email') {
     return (
       <form onSubmit={send} className="space-y-3">
+        {googleOn && (
+          <>
+            <button
+              type="button"
+              onClick={() => void google()}
+              disabled={busy}
+              className="inline-flex w-full items-center justify-center gap-2.5 rounded-xl border border-stone-300 bg-white py-3 text-sm font-bold text-stone-800 transition hover:bg-stone-50 active:scale-[0.99] disabled:opacity-60"
+            >
+              <GoogleMark />
+              Continue with Google
+            </button>
+            <div className="flex items-center gap-3 text-[11px] font-semibold uppercase tracking-wide text-stone-400">
+              <span className="h-px flex-1 bg-stone-200" /> or <span className="h-px flex-1 bg-stone-200" />
+            </div>
+          </>
+        )}
         <label htmlFor="login-email" className="text-sm font-semibold text-stone-900">
           Email address
         </label>
@@ -1355,8 +1330,8 @@ function EmailSignInCard({ initialEmail = '' }: { initialEmail?: string }) {
             <Mail className="h-5 w-5" />
           </span>
           <div>
-            <div className="text-sm font-semibold text-stone-900">Sign in with your email</div>
-            <div className="text-xs text-stone-500">Get a code by email and use your account on any phone or laptop.</div>
+            <div className="text-sm font-semibold text-stone-900">Sign in to your account</div>
+            <div className="text-xs text-stone-500">Use Google or a code sent to your email, and your orders follow you to any phone or laptop.</div>
           </div>
         </div>
         <button
@@ -1364,7 +1339,7 @@ function EmailSignInCard({ initialEmail = '' }: { initialEmail?: string }) {
           onClick={() => setOpen(true)}
           className="shrink-0 rounded-xl border border-[#fa9d26] px-4 py-2 text-xs font-bold text-[#b86200] transition hover:bg-orange-50"
         >
-          Sign in with email
+          Sign in
         </button>
       </div>
     );
@@ -1378,20 +1353,21 @@ function EmailSignInCard({ initialEmail = '' }: { initialEmail?: string }) {
 
 function WelcomeGate({ whatsappHref }: { whatsappHref: string }) {
   const wl = useWishlist();
-  const [step, setStep] = useState<'email' | 'existing'>('email');
   const [error, setError] = useState<string | null>(null);
-  const [name, setName] = useState('');
-  const [location, setLocation] = useState('');
+  const [name, setName] = useState(wl.name || '');
+  const [phone, setPhone] = useState('');
+  const [location, setLocation] = useState(wl.location || '');
   const [busy, setBusy] = useState(false);
-  const needsProfile = wl.linked && wl.emailVerified && !wl.name;
+  const needsProfile = wl.linked && wl.emailVerified && (!wl.name || !wl.phoneMasked);
 
   async function saveProfile(e: React.FormEvent) {
     e.preventDefault();
     setError(null);
     if (name.trim().length < 2) return setError('Please enter your full name.');
+    if (phone.replace(/\D/g, '').length < 10) return setError('Please enter your phone number, e.g. 0803 123 4567.');
     setBusy(true);
     try {
-      await updateAccountProfile({ name: name.trim(), location: location.trim(), email: wl.email || '' });
+      await registerWishlist({ name: name.trim(), phone: phone.trim(), email: wl.email || '', location: location.trim() });
     } catch (err) {
       const m = err instanceof Error ? err.message : '';
       setError(m && m !== 'not_linked' ? m : 'Could not save your details. Please try again.');
@@ -1411,8 +1387,8 @@ function WelcomeGate({ whatsappHref }: { whatsappHref: string }) {
         </h2>
         <p className="mt-1.5 text-sm text-stone-600">
           {needsProfile
-            ? 'Tell us your name so we know who we are shipping to.'
-            : 'Sign in with your email to see your orders and saved products on any device.'}
+            ? 'Add your name and phone number so we know who we are shipping to and can reach you on WhatsApp.'
+            : 'Sign in to see your orders and saved products on any device.'}
         </p>
       </div>
 
@@ -1423,6 +1399,7 @@ function WelcomeGate({ whatsappHref }: { whatsappHref: string }) {
               <ShieldCheck className="h-4 w-4" /> Signed in as {wl.email}
             </p>
             <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Full name" autoComplete="name" maxLength={80} className={inputCls} aria-label="Full name" />
+            <input value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="Phone number, e.g. 0803 123 4567" autoComplete="tel" inputMode="tel" maxLength={20} className={inputCls} aria-label="Phone number" />
             <input value={location} onChange={(e) => setLocation(e.target.value)} placeholder="Location (optional), e.g. Lugbe, Abuja" maxLength={120} className={inputCls} aria-label="Location" />
             {error && <p className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs font-semibold text-red-700">{error}</p>}
             <button
@@ -1433,30 +1410,15 @@ function WelcomeGate({ whatsappHref }: { whatsappHref: string }) {
               {busy ? 'Saving…' : 'Continue'}
             </button>
           </form>
-        ) : step === 'email' ? (
-          <div className="space-y-4">
-            <EmailLogin />
-            <div className="border-t border-stone-100 pt-3 text-center text-xs text-stone-500">
-              Ordered before but can&apos;t use your email?{' '}
-              <button type="button" onClick={() => setStep('existing')} className="font-semibold text-[#b86200] hover:underline">
-                Use your phone and order number
-              </button>
-            </div>
-          </div>
         ) : (
-          <div className="space-y-2">
-            <VerifyCard />
-            <button type="button" onClick={() => setStep('email')} className="text-xs font-semibold text-stone-500 hover:text-stone-900">
-              ← Sign in with email instead
-            </button>
-          </div>
+          <EmailLogin />
         )}
       </div>
 
       <p className="mt-4 flex items-start justify-center gap-1.5 text-center text-xs leading-relaxed text-stone-500">
         <Lock className="mt-0.5 h-3.5 w-3.5 shrink-0" />
         <span>
-          We only use your email to sign you in. Your orders are shown only after you confirm one of your order numbers, and your phone number is never shown in full.
+          We only use your email to sign you in. Orders you place while signed in are saved to your account, and your phone number is never shown in full.
         </span>
       </p>
       <div className="mt-6 flex justify-center gap-4 text-xs font-semibold">

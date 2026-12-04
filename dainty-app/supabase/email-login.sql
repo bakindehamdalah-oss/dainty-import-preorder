@@ -1,5 +1,5 @@
 -- =====================================================================
--- Dainty Import: email code sign-in for My Account
+-- Dainty Import: email code / Google sign-in for My Account
 -- Run once in Supabase > SQL Editor > New query > Run,
 -- AFTER wishlist.sql and account.sql. Safe to run again.
 --
@@ -11,6 +11,9 @@
 --     After that, their email sign-in brings back orders and wishlist.
 --   * Once an account uses email sign-in, phone + order number can no
 --     longer open it on another device; only the email code can.
+--   * Orders placed while signed in are saved to the customer's account,
+--     and orders placed on the same device in the 7 days before signing in
+--     are added the first time they sign in. They come back on every device.
 --   It does NOT change, move or delete any order, status, product or
 --   payment, and it does not change how staff sign in.
 -- =====================================================================
@@ -21,6 +24,16 @@ alter table public.wishlist_customers add column if not exists auth_user_id uuid
 alter table public.wishlist_customers add column if not exists email_verified_at timestamptz;
 create unique index if not exists wishlist_customers_auth_user_idx
   on public.wishlist_customers (auth_user_id) where auth_user_id is not null;
+
+-- Orders saved to a customer's account (one account per order)
+create table if not exists public.account_order_links (
+  order_id text primary key,
+  customer_id uuid not null references public.wishlist_customers(id) on delete cascade,
+  created_at timestamptz not null default now()
+);
+create index if not exists account_order_links_customer_idx on public.account_order_links (customer_id);
+alter table public.account_order_links enable row level security;
+revoke all on public.account_order_links from public, anon, authenticated;
 
 -- The device's own profile + wishlist (null if this device isn't linked)
 create or replace function public.wishlist_me(p_token text)
@@ -68,6 +81,7 @@ begin
     from public.wishlist_customers f
     where t.id = p_into and f.id = p_from;
   update public.wishlist_devices set customer_id = p_into where customer_id = p_from;
+  update public.account_order_links set customer_id = p_into where customer_id = p_from;
   delete from public.wishlist_customers where id = p_from;
 end; $$;
 
@@ -338,6 +352,87 @@ begin
   ), '[]'::json);
 end; $$;
 
+-- Save orders placed on this device to the customer's account.
+-- Each order must match the phone number used for it, be at most 7 days old
+-- and not already belong to another account.
+create or replace function public.account_claim_orders(p_token text, p_orders jsonb)
+returns integer language plpgsql security definer
+set search_path = public, extensions
+as $$
+declare
+  v_id uuid;
+  v_hash text;
+  v_entry jsonb;
+  v_oid text;
+  v_phone text;
+  v_owner uuid;
+  v_found text;
+  v_count integer := 0;
+begin
+  if p_token is null or length(p_token) < 32 or length(p_token) > 128 then raise exception 'invalid_token'; end if;
+  if p_orders is null or jsonb_typeof(p_orders) <> 'array' or jsonb_array_length(p_orders) > 50 then
+    raise exception 'invalid_orders';
+  end if;
+  v_id := public.wl_customer_for(p_token);
+  if v_id is null then return 0; end if;
+  v_hash := public.wl_hash(p_token);
+
+  for v_entry in select value from jsonb_array_elements(p_orders) loop
+    if (select count(*) from public.account_verify_attempts
+          where token_hash = v_hash and not success and created_at > now() - interval '1 hour') >= 10 then
+      exit;
+    end if;
+    v_oid := upper(trim(leading '#' from btrim(coalesce(v_entry ->> 'id', ''))));
+    v_phone := public.wl_normalize_phone(v_entry ->> 'phone');
+    if v_oid = '' or length(v_oid) > 40 or v_phone is null then continue; end if;
+
+    v_owner := null;
+    select customer_id into v_owner from public.account_order_links where order_id = v_oid;
+    if v_owner = v_id then v_count := v_count + 1; continue; end if;
+    if v_owner is not null then continue; end if;
+
+    v_found := null;
+    select p.id into v_found from public.preorders p
+      where upper(p.id) = v_oid
+        and right(regexp_replace(coalesce(p.customer_phone, ''), '[^0-9]', '', 'g'), 10) = right(v_phone, 10)
+        and p.created_at > now() - interval '7 days'
+      limit 1;
+    if v_found is null then
+      insert into public.account_verify_attempts (phone, token_hash, success) values (v_phone, v_hash, false);
+      continue;
+    end if;
+    insert into public.account_order_links (order_id, customer_id) values (upper(v_found), v_id)
+      on conflict (order_id) do nothing;
+    v_count := v_count + 1;
+  end loop;
+  return v_count;
+end; $$;
+
+-- Orders on the customer's account, plus orders for their confirmed phone number
+create or replace function public.account_orders(p_token text)
+returns setof public.preorders
+language plpgsql security definer
+set search_path = public, extensions
+as $$
+declare v_id uuid; v_phone text;
+begin
+  v_id := public.wl_customer_for(p_token);
+  if v_id is null then return; end if;
+  select phone into v_phone from public.wishlist_customers where id = v_id and phone_verified_at is not null;
+  return query
+    select * from public.preorders p
+    where upper(p.id) in (select l.order_id from public.account_order_links l where l.customer_id = v_id)
+       or (v_phone is not null
+           and right(regexp_replace(coalesce(p.customer_phone, ''), '[^0-9]', '', 'g'), 10) = right(v_phone, 10))
+    order by p.created_at desc
+    limit 100;
+end; $$;
+
+revoke all on function public.account_claim_orders(text, jsonb) from public;
+revoke all on function public.account_orders(text) from public;
+grant execute on function public.account_claim_orders(text, jsonb) to anon, authenticated;
+grant execute on function public.account_orders(text) to anon, authenticated;
+
 revoke all on function public.wl_merge_customer(uuid, uuid) from public, anon, authenticated;
 revoke all on function public.account_email_link(text) from public, anon;
 revoke all on function public.account_verify_order(text, text, text) from public;
@@ -349,3 +444,5 @@ grant execute on function public.account_update_profile(text, text, text, text) 
 grant execute on function public.wishlist_register(text, text, text, text) to anon, authenticated;
 grant execute on function public.wishlist_me(text) to anon, authenticated;
 grant execute on function public.wishlist_admin_overview() to authenticated;
+
+notify pgrst, 'reload schema';

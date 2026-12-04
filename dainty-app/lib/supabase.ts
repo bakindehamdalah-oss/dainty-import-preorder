@@ -10,17 +10,21 @@ const supabaseAnonKey =
 
 export const supabase = createClient(supabaseUrl, supabaseAnonKey);
 
+export const supabaseConfig = { url: supabaseUrl, anonKey: supabaseAnonKey };
+
 /**
- * Separate, in-memory client used only for customer email-code sign-in on My Account.
- * It never saves a session in the browser, so it can't affect the staff dashboard login.
+ * Separate client used only for customer sign-in on My Account (email code or Google).
+ * It keeps its sign-in under its own storage key just long enough to link the device,
+ * then signs out, so it can never affect the staff dashboard login.
  */
 export function createCustomerAuthClient() {
   return createClient(supabaseUrl, supabaseAnonKey, {
     auth: {
-      persistSession: false,
+      flowType: 'pkce',
+      persistSession: true,
       autoRefreshToken: false,
       detectSessionInUrl: false,
-      storageKey: 'dainty-customer-email-auth',
+      storageKey: 'dainty-customer-signin',
     },
   });
 }

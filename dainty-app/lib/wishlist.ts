@@ -1,7 +1,7 @@
 'use client';
 
 import { useSyncExternalStore } from 'react';
-import { createCustomerAuthClient, supabase } from './supabase';
+import { createCustomerAuthClient, supabase, supabaseConfig } from './supabase';
 
 // Wishlist identity: this browser keeps a long random secret. Only its hash is
 // stored in Supabase, and every wishlist call must present it, so a wishlist
@@ -359,24 +359,117 @@ export async function verifyEmailLoginCode(email: string, code: string) {
   const clean = email.trim().toLowerCase();
   const token = code.replace(/\s/g, '');
   if (!/^[0-9]{6,10}$/.test(token)) throw new Error('Please enter the code from the email.');
-  const deviceToken = getToken(true);
-  if (!deviceToken) throw new Error('Your browser is blocking storage, so we cannot remember you on this device.');
+  if (!getToken(true)) throw new Error('Your browser is blocking storage, so we cannot remember you on this device.');
   const auth = getCustomerAuth();
   const { error: otpError } = await auth.auth.verifyOtp({ email: clean, token, type: 'email' });
   if (otpError) {
     if (otpError.status === 429) throw new Error('Too many tries. Please wait a minute and try again.');
     throw new Error('That code is wrong or has expired. Check the latest email or send a new code.');
   }
+  await linkSignedInAccount();
+}
+
+/** Links this device to the signed-in account, saves this device's orders to it, then signs the helper out. */
+async function linkSignedInAccount() {
+  const auth = getCustomerAuth();
+  const deviceToken = getToken(true);
   try {
+    if (!deviceToken) throw new Error('Your browser is blocking storage, so we cannot remember you on this device.');
     const { data, error } = await auth.rpc('account_email_link', { p_token: deviceToken });
     if (error) {
-      if (isMissingSetup(error)) throw new Error('Email sign-in isn\'t ready yet. Please try again later.');
+      if (isMissingSetup(error)) throw new Error('Sign-in isn\'t ready yet. Please try again later.');
       throw new Error('Something went wrong signing you in. Please try again.');
     }
+    await claimDeviceOrders();
     applyMe(data as MeResponse);
   } finally {
     await auth.auth.signOut({ scope: 'local' }).catch(() => {});
   }
+}
+
+/** Orders this device placed (from checkout), with the phone number used for each. */
+function deviceOrders(): { id: string; phone: string }[] {
+  try {
+    const ids: unknown = JSON.parse(localStorage.getItem('dainty_customer_order_ids') || '[]');
+    if (!Array.isArray(ids)) return [];
+    const out: { id: string; phone: string }[] = [];
+    for (const id of ids.slice(0, 50)) {
+      if (typeof id !== 'string') continue;
+      try {
+        const rec = JSON.parse(localStorage.getItem(`dainty_order_${id}`) || 'null');
+        const phone = rec && typeof rec.customer_phone === 'string' ? rec.customer_phone : '';
+        if (phone) out.push({ id, phone });
+      } catch {
+        /* skip unreadable order */
+      }
+    }
+    return out;
+  } catch {
+    return [];
+  }
+}
+
+async function claimOrders(orders: { id: string; phone: string }[]) {
+  const token = getToken(false);
+  if (!token || orders.length === 0) return;
+  await supabase.rpc('account_claim_orders', { p_token: token, p_orders: orders }).then(
+    () => undefined,
+    () => undefined
+  );
+}
+
+/** Save the orders this device has placed to the signed-in account. */
+export async function claimDeviceOrders() {
+  await claimOrders(deviceOrders());
+}
+
+/** Called after checkout saves an order: adds it to the customer's account when this device is signed in. */
+export function claimOrderForAccount(orderId: string, phone?: string | null) {
+  if (!orderId || !phone || typeof window === 'undefined') return;
+  void claimOrders([{ id: orderId, phone }]);
+}
+
+let googleEnabled: Promise<boolean> | null = null;
+/** True when Google sign-in is switched on in Supabase. */
+export function isGoogleSignInEnabled(): Promise<boolean> {
+  if (!googleEnabled) {
+    googleEnabled = fetch(`${supabaseConfig.url}/auth/v1/settings`, { headers: { apikey: supabaseConfig.anonKey } })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((j) => !!j?.external?.google)
+      .catch(() => false);
+  }
+  return googleEnabled;
+}
+
+/** Send the customer to Google; they come back to /me to finish signing in. */
+export async function signInWithGoogle() {
+  if (!getToken(true)) throw new Error('Your browser is blocking storage, so we cannot remember you on this device.');
+  const { error } = await getCustomerAuth().auth.signInWithOAuth({
+    provider: 'google',
+    options: { redirectTo: `${window.location.origin}/me` },
+  });
+  if (error) throw new Error('Google sign-in isn\'t available right now. Please use your email instead.');
+}
+
+/** True when the page was opened by Google sign-in coming back. */
+export function hasSignInReturn() {
+  if (typeof window === 'undefined') return false;
+  const q = new URLSearchParams(window.location.search);
+  return q.has('code') || q.has('error_description');
+}
+
+/** Finish Google sign-in after the redirect back to /me. */
+export async function completeSignInReturn() {
+  const url = new URL(window.location.href);
+  const code = url.searchParams.get('code');
+  const failed = url.searchParams.get('error_description');
+  ['code', 'error', 'error_code', 'error_description', 'state'].forEach((k) => url.searchParams.delete(k));
+  window.history.replaceState(null, '', url.pathname + url.search + url.hash);
+  if (failed) throw new Error('Google sign-in was cancelled or failed. Please try again.');
+  if (!code) return;
+  const { error } = await getCustomerAuth().auth.exchangeCodeForSession(code);
+  if (error) throw new Error('Google sign-in didn\'t finish. Please try again.');
+  await linkSignedInAccount();
 }
 
 /** Update name, location and email for this device's customer. */
@@ -400,7 +493,7 @@ export async function updateAccountProfile(input: { name: string; location: stri
   applyMe(data as MeResponse);
 }
 
-/** Orders for this device's verified phone number (empty when not verified). */
+/** Orders saved to this device's account, plus orders for its confirmed phone number. */
 export async function fetchAccountOrders<T = Record<string, unknown>>(): Promise<T[]> {
   const token = getToken(false);
   if (!token) return [];

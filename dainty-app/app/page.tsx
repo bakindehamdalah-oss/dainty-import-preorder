@@ -36,6 +36,7 @@ import {
 } from 'lucide-react';
 import { shopThumbProps } from '../lib/shopImage';
 import WishlistHeart from './components/WishlistHeart';
+import { claimOrderForAccount } from '../lib/wishlist';
 
 type StoreSettings = {
   id: number;
@@ -1914,6 +1915,9 @@ export default function StorefrontPage() {
       const { error: upsertErr } = await saveCustomerOrder(orderRecord);
       if (upsertErr) {
         console.error('Supabase preorder upsert error:', upsertErr);
+      } else {
+        // Signed-in customers: keep this order on their account
+        claimOrderForAccount(orderId, orderRecord.customer_phone);
       }
     } catch (err) {
       console.error('Supabase preorders notice:', err);
