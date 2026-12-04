@@ -6,10 +6,11 @@ import { ordersClient } from '../../lib/ordersClient';
 import DashboardHome from './DashboardHome';
 import AdminSidebar, { AdminNavTarget } from './AdminSidebar';
 import AdminWishlists from './AdminWishlists';
+import SocialPublishing from './SocialPublishing';
 import { compressImageFiles } from '../../lib/imageCompressor';
 import { getShippingBatch, getNextBatchName } from '../../lib/shippingBatches';
 import { Session } from '@supabase/supabase-js';
-import { Upload, Trash2, Download, FileText, Plus, LogOut, Check, FolderPlus, RefreshCw, X, ShieldAlert, Sparkles, Layers, Image as ImageIcon, Ship, Plane, Tag, Box, Package, Info, Pencil, Save, Settings, Phone, Search, Sliders, Edit2, CheckSquare, ExternalLink, User, UserPlus, MapPin, Truck, CheckCircle2, Clock, CreditCard, MessageCircle, AlertCircle, ChevronRight, Eye , ArrowRight, Menu, Bell } from 'lucide-react';
+import { Upload, Trash2, Download, FileText, Plus, LogOut, Check, FolderPlus, RefreshCw, X, ShieldAlert, Sparkles, Layers, Image as ImageIcon, Ship, Plane, Tag, Box, Package, Info, Pencil, Save, Settings, Phone, Search, Sliders, Edit2, CheckSquare, ExternalLink, User, UserPlus, MapPin, Truck, CheckCircle2, Clock, CreditCard, MessageCircle, AlertCircle, ChevronRight, Eye , ArrowRight, Menu, Bell, Share2 } from 'lucide-react';
 
 type Category = {
   id: string;
@@ -275,10 +276,10 @@ export default function AdminPage() {
   const [editingCategory, setEditingCategory] = useState<EditCategoryState | null>(null);
   const [preorders, setPreorders] = useState<PreorderAdminRecord[]>([]);
   const [customers, setCustomers] = useState<Customer[]>([]);
-  const [adminActiveTab, setAdminActiveTab] = useState<'home' | 'upload' | 'published' | 'inventory' | 'wishlists'>(() => {
+  const [adminActiveTab, setAdminActiveTab] = useState<'home' | 'upload' | 'published' | 'inventory' | 'wishlists' | 'social'>(() => {
     if (typeof window !== 'undefined') {
       const tabParam = new URLSearchParams(window.location.search).get('tab');
-      if (tabParam === 'home' || tabParam === 'upload' || tabParam === 'published' || tabParam === 'inventory' || tabParam === 'wishlists') {
+      if (tabParam === 'home' || tabParam === 'upload' || tabParam === 'published' || tabParam === 'inventory' || tabParam === 'wishlists' || tabParam === 'social') {
         return tabParam;
       }
     }
@@ -292,9 +293,11 @@ export default function AdminPage() {
       if (tabParam === 'published') return 'products';
       if (tabParam === 'inventory') return 'orders';
       if (tabParam === 'wishlists') return 'wishlists';
+      if (tabParam === 'social') return 'social';
     }
     return 'home';
   });
+  const [socialProductId, setSocialProductId] = useState<string | null>(null);
   const [adminActiveSubTab, setAdminActiveSubTab] = useState<'pipeline' | 'customers'>('pipeline');
   const [orderStatusFilter, setOrderStatusFilter] = useState<string>('all');
   const [orderCustomerFilter, setOrderCustomerFilter] = useState<string>('all');
@@ -1907,9 +1910,10 @@ export default function AdminPage() {
 
   function navigateDashboard(target: AdminNavTarget) {
     setNavTarget(target);
-    const tab: 'home' | 'upload' | 'published' | 'inventory' | 'wishlists' =
+    const tab: 'home' | 'upload' | 'published' | 'inventory' | 'wishlists' | 'social' =
       target === 'home' ? 'home'
       : target === 'wishlists' ? 'wishlists'
+      : target === 'social' ? 'social'
       : target === 'products' ? 'published'
       : target === 'add-product' || target === 'categories' ? 'upload'
       : 'inventory';
@@ -1967,6 +1971,7 @@ export default function AdminPage() {
                 categories: 'Product Categories',
                 customers: 'Customers',
                 wishlists: 'Wishlists',
+                social: 'Social Publishing',
               } as Record<AdminNavTarget, string>)[navTarget]}
             </h1>
           </div>
@@ -2035,6 +2040,15 @@ export default function AdminPage() {
         )}
 
         {adminActiveTab === 'wishlists' && <AdminWishlists />}
+
+        {adminActiveTab === 'social' && (
+          <SocialPublishing
+            products={products}
+            categories={categories}
+            initialProductId={socialProductId}
+            onInitialProductHandled={() => setSocialProductId(null)}
+          />
+        )}
 
         {/* TAB 1: UPLOAD PRODUCTS */}
         {adminActiveTab === 'upload' && (
@@ -3005,6 +3019,16 @@ export default function AdminPage() {
 
                           <button
                             type="button"
+                            onClick={() => { setSocialProductId(p.id); navigateDashboard('social'); }}
+                            className="inline-flex items-center gap-1 rounded-md border border-stone-200 bg-white px-2 py-1 text-xs font-semibold text-stone-700 hover:border-[#fa9d26] hover:text-[#c46f00] transition"
+                            title="Publish to Instagram"
+                          >
+                            <Share2 className="h-3 w-3 text-[#fa9d26]" />
+                            <span>Instagram</span>
+                          </button>
+
+                          <button
+                            type="button"
                             onClick={() => setManagingPhotosProductId(isManagingPhotos ? null : p.id)}
                             className={`inline-flex items-center gap-1 rounded-md border px-2 py-1 text-xs font-semibold transition ${
                               isManagingPhotos
@@ -3095,6 +3119,15 @@ export default function AdminPage() {
                             title="Edit"
                           >
                             <Pencil className="h-3 w-3" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => { setSocialProductId(p.id); navigateDashboard('social'); }}
+                            className="p-1 rounded-md border border-stone-200 text-stone-600 hover:bg-stone-50"
+                            title="Publish to Instagram"
+                            aria-label="Publish to Instagram"
+                          >
+                            <Share2 className="h-3 w-3 text-[#fa9d26]" />
                           </button>
                           <button
                             type="button"
