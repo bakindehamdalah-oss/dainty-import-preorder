@@ -388,6 +388,8 @@ export default function AdminPage() {
   const [sharedAirShipping, setSharedAirShipping] = useState('');
   const [sharedSeaShipping, setSharedSeaShipping] = useState('');
   const [sharedDescription, setSharedDescription] = useState('');
+  const [sharedBulkOnly, setSharedBulkOnly] = useState(false);
+  const [sharedSizePrices, setSharedSizePrices] = useState<SizePriceMap>({});
 
   // Auto-sync MOQ and scope from selected category
   useEffect(() => {
@@ -1073,6 +1075,20 @@ export default function AdminPage() {
     }
   }
 
+  function handleSharedBulkOnlyChange(val: boolean) {
+    setSharedBulkOnly(val);
+    if (sameForAll) {
+      setDraftItems((prev) => prev.map((item) => ({ ...item, bulkOnly: val })));
+    }
+  }
+
+  function handleSharedSizePricesChange(val: SizePriceMap) {
+    setSharedSizePrices(val);
+    if (sameForAll) {
+      setDraftItems((prev) => prev.map((item) => ({ ...item, sizePrices: val })));
+    }
+  }
+
   function handleToggleSameForAll(val: boolean) {
     setSameForAll(val);
     if (val) {
@@ -1095,6 +1111,8 @@ export default function AdminPage() {
       estAirShipping: sharedAirShipping !== '' ? sharedAirShipping : item.estAirShipping,
       estSeaShipping: sharedSeaShipping !== '' ? sharedSeaShipping : item.estSeaShipping,
       description: sharedDescription !== '' ? sharedDescription : item.description,
+      bulkOnly: sharedBulkOnly ? true : item.bulkOnly,
+      sizePrices: Object.keys(sharedSizePrices).length > 0 ? sharedSizePrices : item.sizePrices,
     }));
   }
 
@@ -1216,6 +1234,8 @@ export default function AdminPage() {
           imageUrl: mainPhoto.url,
           additionalImages: extraPhotos,
           description: sameForAll ? sharedDescription : '',
+          bulkOnly: sameForAll ? sharedBulkOnly : false,
+          sizePrices: sameForAll ? sharedSizePrices : {},
         };
 
         setDraftItems((prev) => [...prev, newItem]);
@@ -1242,6 +1262,8 @@ export default function AdminPage() {
           imageUrl: item.url,
           additionalImages: [],
           description: sharedDescription || '',
+          bulkOnly: sameForAll ? sharedBulkOnly : false,
+          sizePrices: sameForAll ? sharedSizePrices : {},
         };
       });
 
@@ -2574,6 +2596,17 @@ export default function AdminPage() {
                     </button>
                   )}
                 </div>
+
+                {/* Optional: bulk-only and price per size (shared by all) */}
+                <ProductPricingExtras
+                  compact
+                  sizesText={sharedSize}
+                  bulkOnly={sharedBulkOnly}
+                  moq={sharedMoq}
+                  sizePrices={sharedSizePrices}
+                  onBulkOnlyChange={handleSharedBulkOnlyChange}
+                  onSizePricesChange={handleSharedSizePricesChange}
+                />
               </div>
             )}
           </div>
