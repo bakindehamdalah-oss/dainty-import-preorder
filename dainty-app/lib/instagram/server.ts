@@ -2,6 +2,7 @@
 // Runs inside Next.js route handlers on Vercel. Nothing here is sent to the browser.
 import { createHmac, createHash, createCipheriv, createDecipheriv, randomBytes, timingSafeEqual } from 'crypto';
 import { createClient, SupabaseClient } from '@supabase/supabase-js';
+import { isAllowedAdminEmail } from '../adminAllowlist';
 
 export const IG_SCOPES = ['instagram_business_basic', 'instagram_business_content_publish'];
 
@@ -92,7 +93,7 @@ export async function requireStaff(request: Request): Promise<StaffContext> {
   if (adminErr) {
     throw new HttpError(500, `Could not confirm staff access (${adminErr.message}). Run supabase/instagram.sql in Supabase first.`);
   }
-  if (isAdmin !== true) throw new HttpError(403, 'Only Dainty staff can use Instagram publishing.');
+  if (isAdmin !== true || !isAllowedAdminEmail(userData.user.email)) throw new HttpError(403, 'Only Dainty staff can use Instagram publishing.');
   return { db, email: userData.user.email };
 }
 

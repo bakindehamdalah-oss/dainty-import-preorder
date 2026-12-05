@@ -523,7 +523,7 @@ export default function AdminPage() {
 
 
   useEffect(() => {
-    // Only Dainty staff (emails on the dainty_admins list in Supabase) may open the dashboard.
+    // Only Dainty staff (on the dainty_admins list in Supabase and the ADMIN_EMAILS list on Vercel) may open the dashboard.
     // Any other signed-in account is signed out here and never sees dashboard data.
     let checkedToken: string | null = null;
     let active = true;
@@ -539,7 +539,21 @@ export default function AdminPage() {
       }
       if (checkedToken === next.access_token) return;
       checkedToken = next.access_token;
-      const { data: isStaff, error } = await supabase.rpc('is_dainty_admin');
+      // Server check: Supabase dainty_admins list plus the server-only ADMIN_EMAILS list on Vercel.
+      let isStaff: boolean | null = null;
+      let error = false;
+      try {
+        const res = await fetch('/api/admin/verify', {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${next.access_token}` },
+          cache: 'no-store',
+        });
+        if (res.status === 403) isStaff = false;
+        else if (res.ok) isStaff = (await res.json())?.allowed === true;
+        else error = true;
+      } catch {
+        error = true;
+      }
       if (!active) return;
       if (error) {
         checkedToken = null;
