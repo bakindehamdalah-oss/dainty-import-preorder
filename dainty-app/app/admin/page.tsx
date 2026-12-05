@@ -515,20 +515,60 @@ export default function AdminPage() {
 
 
   useEffect(() => {
-    supabase.auth.getSession().then(({ data: { session } }) => {
-      setSession(session);
+    // Only Dainty staff (emails on the dainty_admins list in Supabase) may open the dashboard.
+    // Any other signed-in account is signed out here and never sees dashboard data.
+    let checkedToken: string | null = null;
+    let active = true;
+
+    async function applySession(next: Session | null) {
+      if (!next) {
+        checkedToken = null;
+        if (active) {
+          setSession(null);
+          setAuthLoading(false);
+        }
+        return;
+      }
+      if (checkedToken === next.access_token) return;
+      checkedToken = next.access_token;
+      const { data: isStaff, error } = await supabase.rpc('is_dainty_admin');
+      if (!active) return;
+      if (error) {
+        checkedToken = null;
+        setSession(null);
+        setAuthLoading(false);
+        setErrorMsg('Could not confirm staff access right now. Please refresh and try again.');
+        return;
+      }
+      if (isStaff !== true) {
+        checkedToken = null;
+        setSession(null);
+        setAuthLoading(false);
+        setErrorMsg('This account does not have staff access to the Dainty Import dashboard.');
+        await supabase.auth.signOut();
+        return;
+      }
+      setErrorMsg(null);
+      setSession(next);
       setAuthLoading(false);
-      if (session) refreshData();
+      refreshData();
+    }
+
+    supabase.auth.getSession().then(({ data: { session } }) => {
+      applySession(session);
     });
 
     const {
       data: { subscription },
     } = supabase.auth.onAuthStateChange((_event, session) => {
-      setSession(session);
-      if (session) refreshData();
+      // Defer so Supabase finishes its own auth update before the staff check runs.
+      setTimeout(() => applySession(session), 0);
     });
 
-    return () => subscription.unsubscribe();
+    return () => {
+      active = false;
+      subscription.unsubscribe();
+    };
   }, []);
 
   // =========================================================
@@ -754,6 +794,7 @@ export default function AdminPage() {
     if (error) {
       setErrorMsg(error.message);
     } else {
+      // Staff access is confirmed by the session check above before anything is shown.
       setEmail('');
       setPassword('');
     }
