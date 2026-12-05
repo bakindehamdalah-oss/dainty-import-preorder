@@ -36,6 +36,7 @@ import {
 } from 'lucide-react';
 import { shopThumbProps } from '../lib/shopImage';
 import WishlistHeart from './components/WishlistHeart';
+import { getPriceRange, getUnitPrice, isBulkOnly } from '../lib/productPricing';
 import { claimOrderForAccount } from '../lib/wishlist';
 
 type StoreSettings = {
@@ -160,6 +161,7 @@ function MatrixOrderModal({
   const productTitle = product.name || product.title || 'Product';
   const moq = getProductWholesaleMOQ(product, category);
   const moqScope = getProductMOQScope(product, category);
+  const bulkOnly = isBulkOnly(product);
 
   // Extract all sizes and colors
   const sizes = useMemo(() => {
@@ -277,6 +279,18 @@ function MatrixOrderModal({
     return Object.values(quantities).reduce((sum, q) => sum + (q || 0), 0);
   }, [quantities]);
 
+  // Subtotal respects optional per-size prices (falls back to the wholesale price)
+  const selectedSubtotal = useMemo(() => {
+    let sum = 0;
+    for (const [key, qty] of Object.entries(quantities)) {
+      if (!qty) continue;
+      const s = key.split(':::')[1] || null;
+      sum += qty * getUnitPrice(product, 'wholesale', s);
+    }
+    return sum;
+  }, [quantities, product]);
+  const priceRange = getPriceRange(product, 'wholesale', sizes);
+
   const totalTowardsCategory = categoryQtyInCart + totalSelected;
   const progressPercent = moqScope === 'category'
     ? Math.min(100, Math.round((totalTowardsCategory / moq) * 100))
@@ -326,7 +340,9 @@ function MatrixOrderModal({
                   Wholesale Variant Order Sheet
                 </span>
                 <span className="text-xs text-stone-500 font-medium">
-                  ₦{Number(product.wholesale_price).toLocaleString()} / pc
+                  {priceRange.min !== priceRange.max
+                    ? `₦${priceRange.min.toLocaleString()} – ₦${priceRange.max.toLocaleString()} / pc`
+                    : `₦${priceRange.min.toLocaleString()} / pc`}
                 </span>
               </div>
               <h2 className="text-sm sm:text-base font-bold text-stone-900 truncate mt-0.5">
@@ -373,7 +389,11 @@ function MatrixOrderModal({
             <div className="flex items-start gap-1.5">
               <Box className="h-4 w-4 text-[#fa9d26] shrink-0 mt-0.5" />
               <div>
-                <strong>Item Minimum Order:</strong> Wholesale pricing for this item starts at <strong>{moq} pieces</strong>. Choose the available sizes and colors below.
+                {bulkOnly ? (
+                  <><strong>Wholesale · Bulk Purchase:</strong> This item is sold in bulk only. Minimum order is <strong>{moq} pieces</strong>. Choose the available sizes and colors below.</>
+                ) : (
+                  <><strong>Item Minimum Order:</strong> Wholesale pricing for this item starts at <strong>{moq} pieces</strong>. Choose the available sizes and colors below.</>
+                )}
               </div>
             </div>
           )}
@@ -456,7 +476,7 @@ function MatrixOrderModal({
             {displayedColors.map((color) => {
               return displayedSizes.map((size) => {
                 const qty = getQty(color, size);
-                const unitPrice = Number(product.wholesale_price) || 0;
+                const unitPrice = getUnitPrice(product, 'wholesale', size);
                 const rowTotal = qty * unitPrice;
 
                 return (
@@ -585,7 +605,7 @@ function MatrixOrderModal({
             <div className="flex items-center justify-between sm:block">
               <div className="text-[11px] text-stone-500">Subtotal for Selected:</div>
               <div className="text-base sm:text-lg font-extrabold text-stone-900">
-                ₦{(totalSelected * Number(product.wholesale_price)).toLocaleString()}
+                ₦{selectedSubtotal.toLocaleString()}
               </div>
             </div>
 
@@ -879,7 +899,9 @@ const ProductCard = React.memo(function ProductCard({
   onZoomImage: (url: string) => void;
 }) {
   const productTitle = product.name || product.title || 'Product';
-  const displayPrice = mode === 'wholesale' ? product.wholesale_price : product.retail_price;
+  const bulkOnly = isBulkOnly(product);
+  // Bulk-only items always behave as wholesale; normal items follow the shopper's Retail/Wholesale choice
+  const cardMode: 'retail' | 'wholesale' = bulkOnly ? 'wholesale' : mode;
   const cat = product.category_id ? (categoryMap.get(String(product.category_id)) || categoryMap.get(product.category_id)) : null;
   const moq = getProductWholesaleMOQ(product, cat);
   const moqScope = getProductMOQScope(product, cat);
@@ -962,10 +984,11 @@ const ProductCard = React.memo(function ProductCard({
   const [activeImage, setActiveImage] = useState<string>(allImages[0] || '');
   const [selectedColor, setSelectedColor] = useState<string | null>(allColors[0] || null);
   const [selectedSize, setSelectedSize] = useState<string | null>(allSizes[0] || product.size || null);
+  const displayPrice = getUnitPrice(product, mode, selectedSize);
 
   // For category-level wholesale minimums, start at 1 piece so buyers can choose quantities per design
   // For wholesale per-item MOQ, start at 1 if matrix/variants exist, or moq if no variants
-  const defaultQty = mode === 'wholesale' ? (moqScope === 'item' ? (hasVariants ? 1 : moq) : 1) : 1;
+  const defaultQty = cardMode === 'wholesale' ? (moqScope === 'item' ? (hasVariants ? 1 : moq) : 1) : 1;
   const [orderQty, setOrderQty] = useState<number>(defaultQty);
 
   // Active image falls back safely to first photo if current active is invalid
@@ -1060,7 +1083,12 @@ decoding="async"
 
           {/* Product Badges (Temu style tag) */}
           <div className="absolute top-2 left-2 flex flex-col gap-1 items-start z-10">
-            {mode === 'wholesale' && (
+            {bulkOnly && (
+              <span className="rounded-md bg-stone-900 px-1.5 sm:px-2 py-0.5 text-[9px] sm:text-[10px] font-extrabold text-white shadow-xs tracking-wide uppercase">
+                Wholesale · Bulk
+              </span>
+            )}
+            {cardMode === 'wholesale' && (
               <span className="rounded-md bg-[#fa9d26] px-1.5 sm:px-2 py-0.5 text-[9px] sm:text-[10px] font-extrabold text-white shadow-xs tracking-wide uppercase">
                 {moqScope === 'category'
                   ? `Mix MOQ: ${moq}`
@@ -1118,7 +1146,7 @@ decoding="async"
               <span className="text-sm sm:text-lg font-black text-[#fa9d26] tracking-tight">
                 ₦{Number(displayPrice).toLocaleString()}
               </span>
-              {mode === 'wholesale' ? (
+              {cardMode === 'wholesale' ? (
                 <span className="text-[10px] sm:text-xs font-semibold text-stone-500">/ piece (bulk)</span>
               ) : (
                 <span className="text-[10px] sm:text-xs font-medium text-stone-400">retail</span>
@@ -1236,7 +1264,12 @@ decoding="async"
         </div>
 
         {/* Multi-Variant Batch Order button if item has variants in wholesale */}
-        {mode === 'wholesale' && hasVariants && (
+        {bulkOnly && (
+          <p className="text-[10px] sm:text-[11px] font-semibold text-[#b86200] leading-snug">
+            Wholesale · Bulk purchase: minimum {moq} pcs{moqScope === 'category' && cat ? ` across ${cat.name}` : ''}
+          </p>
+        )}
+        {cardMode === 'wholesale' && hasVariants && (
           <button
             type="button"
             onClick={() => onOpenMatrix(product)}
@@ -1704,11 +1737,13 @@ export default function StorefrontPage() {
   const categoryQtyMap = useMemo(() => {
     const map = new Map<string, number>();
     for (const item of cart) {
+      // In Retail mode only bulk-only items count toward a minimum
+      if (mode !== 'wholesale' && !isBulkOnly(item.product)) continue;
       const cId = item.product.category_id || 'uncategorized';
       map.set(cId, (map.get(cId) || 0) + item.quantity);
     }
     return map;
-  }, [cart]);
+  }, [cart, mode]);
 
   // A method is unavailable if any item in the cart has a blank or zero estimate for it.
   // Keep the customer's selected method unchanged; never silently switch to the other method.
@@ -1808,8 +1843,7 @@ export default function StorefrontPage() {
 
   const subtotal = useMemo(() => {
     return cart.reduce((sum, item) => {
-      const price =
-        mode === 'wholesale' ? item.product.wholesale_price : item.product.retail_price;
+      const price = getUnitPrice(item.product, mode, item.selectedSize);
       return sum + Number(price || 0) * item.quantity;
     }, 0);
   }, [cart, mode]);
@@ -1868,7 +1902,7 @@ export default function StorefrontPage() {
     const itemsMapped = itemsToSave.map((i) => ({
       productId: i.product.id,
       title: i.product.name || i.product.title || 'Product',
-      price: mode === 'wholesale' ? i.product.wholesale_price : i.product.retail_price,
+      price: getUnitPrice(i.product, mode, i.selectedSize),
       quantity: i.quantity,
       selectedSize: i.selectedSize || null,
       selectedColor: i.selectedColor || null,
@@ -1926,18 +1960,21 @@ export default function StorefrontPage() {
 
   // Check Wholesale MOQ requirements for Item-Level (default) and Category-Level scopes
   const wholesaleMoqWarnings = useMemo(() => {
-    if (mode !== 'wholesale') return [];
+    // Wholesale mode: every item's minimum applies (unchanged).
+    // Retail mode: only bulk-only items have a minimum; normal retail items never do.
+    const moqCart = mode === 'wholesale' ? cart : cart.filter((item) => isBulkOnly(item.product));
+    if (moqCart.length === 0) return [];
     const warnings: { name: string; required: number; current: number; scope: 'item' | 'category' }[] = [];
 
     // Group 1: Product-level quantities
     const productQtyMap = new Map<string, number>();
-    for (const item of cart) {
+    for (const item of moqCart) {
       productQtyMap.set(item.product.id, (productQtyMap.get(item.product.id) || 0) + item.quantity);
     }
 
     // Group 2: Category-level quantities
     const categoryQtyMap = new Map<string, number>();
-    for (const item of cart) {
+    for (const item of moqCart) {
       const cId = item.product.category_id || 'uncategorized';
       categoryQtyMap.set(cId, (categoryQtyMap.get(cId) || 0) + item.quantity);
     }
@@ -1946,7 +1983,7 @@ export default function StorefrontPage() {
     const checkedCategories = new Set<string>();
 
     for (const [prodId, totalQty] of productQtyMap.entries()) {
-      const item = cart.find((c) => c.product.id === prodId);
+      const item = moqCart.find((c) => c.product.id === prodId);
       if (!item) continue;
 
       const cat = item.product.category_id ? categoryMap.get(item.product.category_id) : null;
@@ -2740,10 +2777,11 @@ decoding="async"
           ) : (
             <div className="space-y-1.5">
               {cart.map((item, idx) => {
-                const unitPrice = Number(mode === 'wholesale' ? item.product.wholesale_price : item.product.retail_price) || 0;
+                const unitPrice = getUnitPrice(item.product, mode, item.selectedSize) || 0;
                 const fees = getProductShippingFees(item.product);
                 const unavailable = shippingMethod === 'air' ? !(fees.air > 0) : !(fees.sea > 0);
-                const meta = [item.selectedSize, item.selectedColor].filter(Boolean).join(' · ');
+                const bulkTag = mode !== 'wholesale' && isBulkOnly(item.product) ? 'Wholesale' : null;
+                const meta = [item.selectedSize, item.selectedColor, bulkTag].filter(Boolean).join(' · ');
                 return (
                 <div
                   key={idx}
@@ -2856,7 +2894,7 @@ decoding="async"
               <div className="mt-1 rounded-xl border border-red-200 bg-red-50 px-3 py-3 text-center text-xs font-semibold text-red-700">
                 Can&apos;t be shipped by {shippingMethod}. Remove the unavailable item or choose another available shipping method.
               </div>
-            ) : (mode === 'wholesale' && wholesaleMoqWarnings.length > 0) ? (
+            ) : wholesaleMoqWarnings.length > 0 ? (
               <div className="space-y-2 mt-1">
                 <div className="rounded-xl border border-amber-300 bg-amber-50 px-3 py-2.5 text-xs text-amber-900 leading-snug">
                   <strong>Wholesale MOQ required:</strong> You must select up to the minimum order quantity for each wholesale item or category to checkout.

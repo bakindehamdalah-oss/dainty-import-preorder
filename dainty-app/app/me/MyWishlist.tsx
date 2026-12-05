@@ -7,6 +7,7 @@ import { Copy, Eye, Heart, LogOut, Smartphone, ShoppingBag, Trash2 } from 'lucid
 import { supabase } from '../../lib/supabase';
 import { addPastItemToCart } from '../../lib/reviews';
 import { shopThumbProps } from '../../lib/shopImage';
+import { getPriceRange, getUnitPrice, hasSizePrices, isBulkOnly } from '../../lib/productPricing';
 import {
   createWishlistLink,
   forgetWishlistDevice,
@@ -87,7 +88,8 @@ export default function MyWishlist() {
   }
 
   function addToCart(p: WishProduct) {
-    if (hasVariants(p)) {
+    // Items with sizes/colours, bulk-only minimums or per-size prices are chosen on the shop page
+    if (hasVariants(p) || isBulkOnly(p) || hasSizePrices(p)) {
       router.push(`/?product=${p.id}`);
       return;
     }
@@ -194,7 +196,16 @@ export default function MyWishlist() {
                 </div>
                 <div className="flex flex-1 flex-col gap-1 p-2.5">
                   <p className="line-clamp-2 text-[12px] font-semibold leading-snug text-stone-900">{title}</p>
-                  {p && <p className="text-sm font-extrabold text-[#b86200]">₦{Number(p.retail_price || 0).toLocaleString()}</p>}
+                  {p && (() => {
+                    const range = hasSizePrices(p) ? getPriceRange(p, 'retail') : null;
+                    const price = range ? range.min : getUnitPrice(p, 'retail');
+                    return (
+                      <p className="text-sm font-extrabold text-[#b86200]">
+                        {range && range.min !== range.max ? 'From ' : ''}₦{Number(price || 0).toLocaleString()}
+                        {isBulkOnly(p) && <span className="ml-1 text-[10px] font-bold text-stone-500">Wholesale · Bulk</span>}
+                      </p>
+                    );
+                  })()}
                   <span
                     className={`w-fit rounded-full px-2 py-0.5 text-[10px] font-bold ${
                       unavailable ? 'bg-stone-100 text-stone-500' : 'bg-emerald-50 text-emerald-700'

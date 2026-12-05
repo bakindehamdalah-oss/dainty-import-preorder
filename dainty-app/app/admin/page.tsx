@@ -7,6 +7,8 @@ import DashboardHome from './DashboardHome';
 import AdminSidebar, { AdminNavTarget } from './AdminSidebar';
 import AdminWishlists from './AdminWishlists';
 import SocialPublishing from './SocialPublishing';
+import ProductPricingExtras from './ProductPricingExtras';
+import { buildPricingMetaTags, getSizePrices, isBulkOnly, SizePriceMap } from '../../lib/productPricing';
 import { compressImageFiles } from '../../lib/imageCompressor';
 import { getShippingBatch, getNextBatchName } from '../../lib/shippingBatches';
 import { Session } from '@supabase/supabase-js';
@@ -71,6 +73,8 @@ type EditProductState = {
   description: string;
   imageUrl: string;
   images: string[];
+  bulkOnly: boolean;
+  sizePrices: SizePriceMap;
 };
 
 type EditCategoryState = {
@@ -139,6 +143,8 @@ type DraftPhotoItem = {
   moq: string;
   moqScope: 'category' | 'item';
   description: string;
+  bulkOnly?: boolean;
+  sizePrices?: SizePriceMap;
 };
 
 
@@ -1455,6 +1461,13 @@ export default function AdminPage() {
 
     const itemsToPublish = sameForAll ? applySharedSpecsToList(draftItems) : draftItems;
 
+    const badBulk = itemsToPublish.find((item) => item.bulkOnly && !(Number(item.moq) >= 2));
+    if (badBulk) {
+      setSavingBatch(false);
+      setErrorMsg(`"${badBulk.name || 'Item'}" is marked Bulk purchase only. Set its MOQ to 2 or more pieces, or untick Bulk purchase only.`);
+      return;
+    }
+
     const selCat = categories.find((c) => c.id === selectedCategoryId);
 
     const payload = itemsToPublish.map((item, idx) => {
@@ -1509,6 +1522,13 @@ export default function AdminPage() {
       descText = descText
         ? `${descText}\n<!--dainty_moq:${moqVal}-->\n<!--dainty_moq_scope:${moqScopeVal}-->\n<!--dainty_ship_air:${airFee}-->\n<!--dainty_ship_sea:${seaFee}-->`
         : `<!--dainty_moq:${moqVal}-->\n<!--dainty_moq_scope:${moqScopeVal}-->\n<!--dainty_ship_air:${airFee}-->\n<!--dainty_ship_sea:${seaFee}-->`;
+      // Optional extras: bulk-only flag and price per size (nothing is added for normal items)
+      const pricingTags = buildPricingMetaTags({
+        bulkOnly: Boolean(item.bulkOnly),
+        sizePrices: item.sizePrices || {},
+        sizes: sizesList,
+      });
+      if (pricingTags) descText = `${descText}\n${pricingTags}`;
 
       return {
         name: cleanName,
@@ -1618,6 +1638,8 @@ export default function AdminPage() {
       description: cleanDesc,
       imageUrl: p.image_url || allImages[0] || '',
       images: allImages,
+      bulkOnly: isBulkOnly(p),
+      sizePrices: getSizePrices(p),
     });
   }
 
@@ -1630,6 +1652,11 @@ export default function AdminPage() {
     setStatusMsg(null);
 
     const cleanName = editingProduct.name.trim();
+    if (editingProduct.bulkOnly && !(Number(editingProduct.moq) >= 2)) {
+      setSavingEdit(false);
+      setErrorMsg('This item is marked Bulk purchase only. Set the MOQ to 2 or more pieces, or untick Bulk purchase only.');
+      return;
+    }
     const retail = Number(editingProduct.retailPrice) || 0;
     const wholesale = Number(editingProduct.wholesalePrice) || 0;
     const selCat = categories.find((c) => c.id === editingProduct.categoryId);
@@ -1666,6 +1693,13 @@ export default function AdminPage() {
     descText = descText
       ? `${descText}\n<!--dainty_moq:${moqVal}-->\n<!--dainty_moq_scope:${editingProduct.moqScope}-->\n<!--dainty_ship_air:${airFee}-->\n<!--dainty_ship_sea:${seaFee}-->\n<!--dainty_sizes:${JSON.stringify(sizesList)}-->\n<!--dainty_colors:${JSON.stringify(colorsList)}-->`
       : `<!--dainty_moq:${moqVal}-->\n<!--dainty_moq_scope:${editingProduct.moqScope}-->\n<!--dainty_ship_air:${airFee}-->\n<!--dainty_ship_sea:${seaFee}-->\n<!--dainty_sizes:${JSON.stringify(sizesList)}-->\n<!--dainty_colors:${JSON.stringify(colorsList)}-->`;
+    // Optional extras: bulk-only flag and price per size (nothing is added for normal items)
+    const pricingTags = buildPricingMetaTags({
+      bulkOnly: editingProduct.bulkOnly,
+      sizePrices: editingProduct.sizePrices,
+      sizes: sizesList,
+    });
+    if (pricingTags) descText = `${descText}\n${pricingTags}`;
 
     const payload: Record<string, unknown> = {
       name: cleanName,
@@ -2735,6 +2769,17 @@ export default function AdminPage() {
                         </button>
                       </div>
                     </div>
+
+                    {/* Optional: bulk-only and price per size */}
+                    <ProductPricingExtras
+                      compact
+                      sizesText={sameForAll && sharedSize !== '' ? sharedSize : item.size}
+                      bulkOnly={Boolean(item.bulkOnly)}
+                      moq={sameForAll && sharedMoq ? sharedMoq : item.moq}
+                      sizePrices={item.sizePrices || {}}
+                      onBulkOnlyChange={(v) => updateDraftItem(item.tempId, 'bulkOnly', v)}
+                      onSizePricesChange={(v) => updateDraftItem(item.tempId, 'sizePrices', v)}
+                    />
 
                     {/* Photo Gallery with multi-picture display, thumbnails, set main photo, and + Add More Photos */}
                     <div className="rounded-xl border border-stone-200 bg-stone-50/70 p-3 space-y-2">
@@ -4399,6 +4444,16 @@ export default function AdminPage() {
                     <p className="text-[10px] text-stone-400">Separate by commas. Leave empty for items without colors.</p>
                   </div>
                 </div>
+
+                {/* Optional: bulk-only and price per size */}
+                <ProductPricingExtras
+                  sizesText={editingProduct.size}
+                  bulkOnly={editingProduct.bulkOnly}
+                  moq={editingProduct.moq}
+                  sizePrices={editingProduct.sizePrices}
+                  onBulkOnlyChange={(v) => setEditingProduct({ ...editingProduct, bulkOnly: v })}
+                  onSizePricesChange={(v) => setEditingProduct({ ...editingProduct, sizePrices: v })}
+                />
 
                 {/* Description / Notes */}
                 <div className="space-y-1">
