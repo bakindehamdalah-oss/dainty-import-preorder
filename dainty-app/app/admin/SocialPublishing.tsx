@@ -8,7 +8,7 @@ import {
 import { supabase } from '../../lib/supabase';
 import {
   availableSlides, buildCaption, canvasToJpeg, CarouselSettings, defaultSettings, forgetPhoto, getProductFacts, naira,
-  ProductFacts, renderSlide, setSlideFont, SLIDE_LABELS, SlideKey, SocialCategory, SocialProduct, swatchFor,
+  ProductFacts, renderSlide, setSlideFont, SLIDE_LABELS, SlideKey, SocialCategory, SocialProduct, swatchFor, tierPrice, tierSummary,
 } from '../../lib/socialCarousel';
 import { shopThumbProps } from '../../lib/shopImage';
 
@@ -655,7 +655,8 @@ export default function SocialPublishing({
                   </div>
                   <div className="p-2.5">
                     <p className="line-clamp-2 text-xs font-bold text-stone-900">{f.name}</p>
-                    <p className="mt-0.5 text-xs font-extrabold text-[#c46f00]">{naira(f.retailPrice)}</p>
+                    <p className="mt-0.5 text-xs font-extrabold text-[#c46f00]">{f.tiers[0] ? `${f.bulkOnly ? 'Wholesale ' : ''}${tierPrice(f.tiers[0])}` : naira(f.retailPrice)}</p>
+                    {f.tiers.length > 1 && <p className="text-[10px] font-semibold text-stone-500">{f.tiers.length} price levels{f.bulkOnly ? ' · Bulk only' : ''}</p>}
                   </div>
                 </button>
               );
@@ -673,8 +674,8 @@ export default function SocialPublishing({
                   <div className="min-w-0">
                     <p className="text-sm font-bold text-stone-900" data-testid="ig-product-name">{facts.name}</p>
                     <p className="text-xs text-stone-500">
-                      <span className="font-bold text-stone-900" data-testid="ig-product-price">{naira(facts.retailPrice)}</span>
-                      {facts.wholesalePrice > 0 && facts.wholesalePrice !== facts.retailPrice && <> · Wholesale {naira(facts.wholesalePrice)} (min {facts.moq})</>}
+                      <span className="font-bold text-stone-900" data-testid="ig-product-price">{facts.tiers.length ? tierSummary(facts) : naira(facts.retailPrice)}</span>
+                      {facts.bulkOnly && <> · Bulk purchase only</>}
                       {facts.categoryName && <> · {facts.categoryName}</>}
                     </p>
                     <a href={facts.url} target="_blank" rel="noreferrer" className="text-[11px] text-[#c46f00] underline">View on website</a>

@@ -2,6 +2,10 @@
 // Runs in the dashboard browser. Only uses information already on the product;
 // anything missing is left out, never invented.
 
+import {
+  getCartonPricing, getPriceRange, hasWholesaleTier, isBulkOnly, PriceTier, TIER_LABEL,
+} from './productPricing';
+
 export const SLIDE_W = 1080;
 export const SLIDE_H = 1350;
 export const BRAND_ORANGE = '#fa9d26';
@@ -36,6 +40,18 @@ export type SocialProduct = {
 
 export type SocialCategory = { id: string; name: string; wholesale_moq?: number; moq_scope?: 'category' | 'item' };
 
+export type PriceTierFact = {
+  tier: PriceTier;
+  label: string;
+  /** Lowest and highest price per piece across sizes (equal when sizes share a price). */
+  min: number;
+  max: number;
+  /** Minimum pieces for this price (1 for retail). */
+  moq: number;
+  /** Short MOQ note, e.g. "MOQ 10 pcs" or "1 pc+". */
+  note: string;
+};
+
 export type ProductFacts = {
   id: string;
   name: string;
@@ -44,6 +60,9 @@ export type ProductFacts = {
   wholesalePrice: number;
   moq: number;
   moqScope: 'category' | 'item';
+  /** Retail, Wholesale and optional Carton/Bulk prices with their MOQs, same rules as the storefront. */
+  tiers: PriceTierFact[];
+  bulkOnly: boolean;
   images: string[];
   colors: { name: string; image: string | null }[];
   sizes: string[];
@@ -201,14 +220,33 @@ export function getProductFacts(p: SocialProduct, categories: SocialCategory[]):
   const colors = colorNames.map((name, i) => ({ name, image: variantImage(name) || images[i] || null }));
 
   const fees = shippingFees(p);
+  const moq = moqValue(p, cat);
+  const scope = moqScope(p, cat);
+  const bulkOnly = isBulkOnly(p);
+  const carton = getCartonPricing(p);
+  const tiers: PriceTierFact[] = [];
+  const addTier = (tier: PriceTier, tierMoq: number, note: string) => {
+    const r = getPriceRange(p, tier, sizes);
+    if (r.max > 0) tiers.push({ tier, label: TIER_LABEL[tier], min: r.min, max: r.max, moq: tierMoq, note });
+  };
+  if (!bulkOnly) addTier('retail', 1, '1 pc+');
+  if (hasWholesaleTier(p, moq)) {
+    const wMoq = Math.max(1, moq);
+    addTier('wholesale', wMoq, `MOQ ${wMoq} ${wMoq === 1 ? 'pc' : 'pcs'}${scope === 'category' ? (cat?.name ? ` (mix in ${cat.name})` : ' (mix in category)') : ''}`);
+  }
+  if (carton) addTier('carton', carton.moq, `MOQ ${carton.moq} pcs`);
+  if (tiers.length === 0) addTier(bulkOnly ? 'wholesale' : 'retail', 1, '1 pc+');
+
   return {
     id: p.id,
     name: (p.name || p.title || 'Product').trim(),
     categoryName: cat?.name || null,
     retailPrice: Number(p.retail_price) || 0,
     wholesalePrice: Number(p.wholesale_price) || 0,
-    moq: moqValue(p, cat),
-    moqScope: moqScope(p, cat),
+    moq,
+    moqScope: scope,
+    tiers,
+    bulkOnly,
     images,
     colors,
     sizes,
@@ -219,6 +257,26 @@ export function getProductFacts(p: SocialProduct, categories: SocialCategory[]):
 }
 
 export const naira = (n: number) => `₦${Math.round(n).toLocaleString('en-NG')}`;
+
+/** "₦5,000" or "From ₦4,500" when sizes have different prices. */
+export function tierPrice(t: PriceTierFact, withFrom = true): string {
+  return t.min !== t.max && withFrom ? `From ${naira(t.min)}` : naira(t.min);
+}
+
+/** "₦4,500 – ₦6,000" or "₦5,000". */
+export function tierRange(t: PriceTierFact): string {
+  return t.min !== t.max ? `${naira(t.min)} – ${naira(t.max)}` : naira(t.min);
+}
+
+/** The first price level a customer pays (retail, or wholesale for bulk-only items). */
+export function startingPrice(f: ProductFacts): PriceTierFact | null {
+  return f.tiers[0] || null;
+}
+
+/** One-line summary of every price level, e.g. "Retail ₦5,000 · Wholesale ₦4,000 (MOQ 10 pcs)". */
+export function tierSummary(f: ProductFacts): string {
+  return f.tiers.map((t) => (t.tier === 'retail' ? `${t.label} ${tierPrice(t)}` : `${t.label} ${tierPrice(t)} (${t.note})`)).join(' · ');
+}
 
 /** Slides that have real information to show. */
 export function availableSlides(f: ProductFacts, settings: CarouselSettings): SlideKey[] {
@@ -254,10 +312,21 @@ export function buildCaption(f: ProductFacts, settings?: CarouselSettings): stri
   const lines: string[] = [];
   lines.push(`✨ ${f.name}`);
   lines.push('');
-  lines.push(`💰 Price: ${naira(f.retailPrice)}`);
-  if (f.wholesalePrice > 0 && f.wholesalePrice !== f.retailPrice) {
-    lines.push(`📦 Wholesale: ${naira(f.wholesalePrice)} each (minimum ${f.moq} ${f.moq === 1 ? 'piece' : 'pieces'}${f.moqScope === 'category' && f.categoryName ? ` across ${f.categoryName}` : ''})`);
+  if (f.bulkOnly) lines.push('📦 Bulk purchase only');
+  if (f.tiers.length === 1 && f.tiers[0].tier === 'retail') {
+    lines.push(`💰 Price: ${tierRange(f.tiers[0])}`);
+  } else if (f.tiers.length) {
+    lines.push('💰 Prices (per piece):');
+    const icon: Record<PriceTier, string> = { retail: '🛍️', wholesale: '📦', carton: '🗃️' };
+    for (const t of f.tiers) {
+      const minText = t.tier === 'retail'
+        ? 'from 1 piece'
+        : `minimum ${t.moq} pieces${t.tier === 'wholesale' && f.moqScope === 'category' ? (f.categoryName ? `, mix across ${f.categoryName}` : ', mix across the category') : ''}`;
+      lines.push(`${icon[t.tier]} ${t.label}: ${tierRange(t)} (${minText})`);
+    }
+    if (f.tiers.length > 1) lines.push('Prices update automatically in your cart as your quantity grows.');
   }
+  if (f.tiers.some((t) => t.min !== t.max)) lines.push('Price depends on the size you choose.');
   if (f.colors.length) lines.push(`🎨 Colours: ${f.colors.map((c) => c.name).join(', ')}`);
   if (f.sizes.length) lines.push(`📏 Sizes: ${f.sizes.join(', ')}`);
   const desc = (settings?.texts.descriptionBody ?? f.description).replace(/\s+/g, ' ').trim();
@@ -495,6 +564,42 @@ export function swatchFor(name: string): string | null {
   return null;
 }
 
+/** Row of price cards: label, price per piece and MOQ for each price level. */
+function drawTierCards(ctx: CanvasRenderingContext2D, f: ProductFacts, x: number, y: number, w: number, h: number) {
+  const n = Math.max(1, f.tiers.length);
+  const g = 18;
+  const cw = (w - g * (n - 1)) / n;
+  f.tiers.forEach((tr, i) => {
+    const cx = x + i * (cw + g);
+    const first = i === 0;
+    rr(ctx, cx, y, cw, h, 22);
+    ctx.fillStyle = first ? BRAND_ORANGE : SOFT;
+    ctx.fill();
+    if (!first) {
+      ctx.lineWidth = 2;
+      ctx.strokeStyle = LINE;
+      ctx.stroke();
+    }
+    const pad = 22;
+    const maxW = cw - pad * 2;
+    ctx.textBaseline = 'top';
+    ctx.font = font(800, 22);
+    ctx.fillStyle = first ? 'rgba(255,255,255,0.92)' : '#b86200';
+    ctx.fillText(tr.label.toUpperCase(), cx + pad, y + 16);
+    let size = n === 1 ? 46 : n === 2 ? 42 : 38;
+    const price = tierPrice(tr);
+    ctx.font = font(800, size);
+    while (size > 24 && ctx.measureText(price).width > maxW) { size -= 2; ctx.font = font(800, size); }
+    ctx.fillStyle = first ? '#fff' : INK;
+    ctx.fillText(price, cx + pad, y + 44);
+    ctx.font = font(600, 21);
+    ctx.fillStyle = first ? 'rgba(255,255,255,0.92)' : MUTED;
+    let note = tr.note;
+    while (note.length > 1 && ctx.measureText(note).width > maxW) note = note.slice(0, -1);
+    ctx.fillText(note === tr.note ? note : `${note}…`, cx + pad, y + h - 32);
+  });
+}
+
 export type RenderInput = { facts: ProductFacts; settings: CarouselSettings; key: SlideKey; index: number; total: number };
 
 export async function renderSlide({ facts: f, settings: s, key, index, total }: RenderInput): Promise<HTMLCanvasElement> {
@@ -507,12 +612,15 @@ export async function renderSlide({ facts: f, settings: s, key, index, total }: 
 
   if (key === 'intro') {
     await frame(ctx, index, total);
+    const multiTier = f.tiers.length > 1 || f.bulkOnly;
+    // Leave room under the title for the price cards when there is more than one price level.
+    const photoH = multiTier ? 716 : 760;
     const img = await loadPhoto(s.mainImage || f.images[0] || '');
-    if (img) photoCard(ctx, img, 64, 160, SLIDE_W - 128, 760, 36, 36);
+    if (img) photoCard(ctx, img, 64, 160, SLIDE_W - 128, photoH, 36, 36);
     else {
       // No product photo on record: show the brand mark instead of a made-up picture.
       ctx.save();
-      rr(ctx, 64, 160, SLIDE_W - 128, 760, 36);
+      rr(ctx, 64, 160, SLIDE_W - 128, photoH, 36);
       ctx.fillStyle = SOFT;
       ctx.fill();
       ctx.restore();
@@ -520,7 +628,7 @@ export async function renderSlide({ facts: f, settings: s, key, index, total }: 
       if (l) {
         const w = 520;
         const h = (l.height / l.width) * w;
-        ctx.drawImage(l, (SLIDE_W - w) / 2, 160 + (760 - h) / 2, w, h);
+        ctx.drawImage(l, (SLIDE_W - w) / 2, 160 + (photoH - h) / 2, w, h);
       }
     }
     // Preorder tag
@@ -533,8 +641,17 @@ export async function renderSlide({ facts: f, settings: s, key, index, total }: 
     ctx.fillStyle = '#fff';
     ctx.textBaseline = 'middle';
     ctx.fillText(tagText, 116, 219);
+    if (f.bulkOnly) {
+      const bulkText = 'BULK PURCHASE ONLY';
+      const bw = ctx.measureText(bulkText).width + 40;
+      rr(ctx, 96 + tw + 14, 192, bw, 52, 26);
+      ctx.fillStyle = INK;
+      ctx.fill();
+      ctx.fillStyle = '#fff';
+      ctx.fillText(bulkText, 96 + tw + 34, 219);
+    }
 
-    let y = fitText(ctx, t.introTitle ?? f.name, 64, 956, SLIDE_W - 128, { weight: 800, size: 60, min: 40, maxLines: 2, color: INK, lineGap: 1.08 });
+    let y = fitText(ctx, t.introTitle ?? f.name, 64, 160 + photoH + 36, SLIDE_W - 128, { weight: 800, size: 60, min: 40, maxLines: 2, color: INK, lineGap: 1.08 });
     const tagline = t.introTagline ?? (f.categoryName || '');
     if (tagline.trim()) {
       ctx.font = font(500, 28);
@@ -543,23 +660,20 @@ export async function renderSlide({ facts: f, settings: s, key, index, total }: 
       ctx.fillText(tagline.trim().slice(0, 60), 64, y + 6);
       y += 46;
     }
-    y = Math.max(y + 18, 1100);
-    ctx.font = font(800, 56);
-    const price = naira(f.retailPrice);
-    const pw = ctx.measureText(price).width + 56;
-    rr(ctx, 64, y, pw, 92, 22);
-    ctx.fillStyle = BRAND_ORANGE;
-    ctx.fill();
-    ctx.fillStyle = '#fff';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(price, 92, y + 48);
-    if (f.wholesalePrice > 0 && f.wholesalePrice !== f.retailPrice) {
-      ctx.font = font(700, 28);
-      ctx.fillStyle = INK;
-      ctx.fillText(`Wholesale ${naira(f.wholesalePrice)}`, 64 + pw + 28, y + 30);
-      ctx.font = font(500, 24);
-      ctx.fillStyle = MUTED;
-      ctx.fillText(`Min. ${f.moq} ${f.moq === 1 ? 'piece' : 'pieces'}${f.moqScope === 'category' ? ' (category)' : ''}`, 64 + pw + 28, y + 66);
+    y = Math.max(y + 18, multiTier ? 1060 : 1100);
+    if (!multiTier) {
+      ctx.font = font(800, 56);
+      const only = f.tiers[0];
+      const price = only ? tierPrice(only) : naira(f.retailPrice);
+      const pw = ctx.measureText(price).width + 56;
+      rr(ctx, 64, y, pw, 92, 22);
+      ctx.fillStyle = BRAND_ORANGE;
+      ctx.fill();
+      ctx.fillStyle = '#fff';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(price, 92, y + 48);
+    } else {
+      drawTierCards(ctx, f, 64, Math.min(y, 1112), SLIDE_W - 128, 124);
     }
     return canvas;
   }
@@ -707,7 +821,11 @@ export async function renderSlide({ facts: f, settings: s, key, index, total }: 
     if (f.colors.length) rowsData.push(['Colours', `${f.colors.length} ${f.colors.length === 1 ? 'option' : 'options'}`]);
     if (f.colors.length && f.sizes.length > 1) rowsData.push(['Variations', `${f.colors.length} colours × ${f.sizes.length} sizes`]);
     if (f.categoryName) rowsData.push(['Category', f.categoryName]);
-    if (f.wholesalePrice > 0) rowsData.push(['Wholesale minimum', `${f.moq} ${f.moq === 1 ? 'piece' : 'pieces'}${f.moqScope === 'category' ? ' across the category' : ''}`]);
+    if (f.bulkOnly) rowsData.push(['Purchase type', 'Bulk purchase only']);
+    for (const tr of f.tiers) {
+      if (tr.tier === 'retail' && f.tiers.length === 1) continue;
+      rowsData.push([tr.label, tr.tier === 'retail' ? tierPrice(tr) : `${tierPrice(tr)} · ${tr.note.replace(/ \(mix in .*\)$/, ' (mix)')}`]);
+    }
     const ship = [f.shipping.air ? 'Air' : null, f.shipping.sea ? 'Sea' : null].filter(Boolean).join(' or ');
     if (ship) rowsData.push(['Shipping from China', `${ship} cargo`]);
     const rowH = 84;
@@ -782,23 +900,42 @@ export async function renderSlide({ facts: f, settings: s, key, index, total }: 
   fitText(ctx, t.orderTitle ?? 'How to order', 64, 190, SLIDE_W - 128, { weight: 800, size: 84, min: 56, maxLines: 2, color: '#fff', lineGap: 1.05 });
   // Price card
   const cardY = 330;
-  rr(ctx, 64, cardY, SLIDE_W - 128, 220, 32);
+  const multi = f.tiers.length > 1 || f.bulkOnly;
+  const rowH = 76;
+  const cardH = multi ? 104 + f.tiers.length * rowH : 220;
+  rr(ctx, 64, cardY, SLIDE_W - 128, cardH, 32);
   ctx.fillStyle = '#fff';
   ctx.fill();
   fitText(ctx, f.name, 104, cardY + 36, SLIDE_W - 208, { weight: 700, size: 34, min: 26, maxLines: 1, color: MUTED });
-  ctx.font = font(800, 88);
-  ctx.fillStyle = INK;
-  ctx.textBaseline = 'alphabetic';
-  ctx.fillText(naira(f.retailPrice), 104, cardY + 172);
-  if (f.wholesalePrice > 0 && f.wholesalePrice !== f.retailPrice) {
-    ctx.font = font(700, 28);
-    ctx.textAlign = 'right';
-    ctx.fillStyle = BRAND_ORANGE;
-    ctx.fillText(`Wholesale ${naira(f.wholesalePrice)}`, SLIDE_W - 104, cardY + 132);
-    ctx.font = font(500, 24);
-    ctx.fillStyle = MUTED;
-    ctx.fillText(`min. ${f.moq} pcs`, SLIDE_W - 104, cardY + 168);
-    ctx.textAlign = 'left';
+  if (!multi) {
+    ctx.font = font(800, 88);
+    ctx.fillStyle = INK;
+    ctx.textBaseline = 'alphabetic';
+    const only = f.tiers[0];
+    ctx.fillText(only ? tierPrice(only) : naira(f.retailPrice), 104, cardY + 172);
+  } else {
+    f.tiers.forEach((tr, i) => {
+      const ry = cardY + 92 + i * rowH;
+      if (i > 0) {
+        ctx.fillStyle = LINE;
+        ctx.fillRect(104, ry, SLIDE_W - 208, 2);
+      }
+      const mid = ry + rowH / 2 + 2;
+      ctx.textBaseline = 'middle';
+      ctx.font = font(800, 32);
+      ctx.fillStyle = tr.tier === 'retail' ? INK : '#b86200';
+      ctx.fillText(tr.label, 104, mid - 14);
+      ctx.font = font(500, 22);
+      ctx.fillStyle = MUTED;
+      let note = tr.note;
+      while (note.length > 1 && ctx.measureText(note).width > 430) note = note.slice(0, -1);
+      ctx.fillText(note === tr.note ? note : `${note}…`, 104, mid + 20);
+      ctx.font = font(800, tr.min !== tr.max ? 40 : 46);
+      ctx.fillStyle = INK;
+      ctx.textAlign = 'right';
+      ctx.fillText(tierPrice(tr), SLIDE_W - 104, mid);
+      ctx.textAlign = 'left';
+    });
   }
   const steps = [
     `Visit ${displayHost()}`,
@@ -806,7 +943,8 @@ export async function renderSlide({ facts: f, settings: s, key, index, total }: 
     'Pay the item price to place your preorder',
     'Pay the exact shipping cost when it arrives in Nigeria',
   ];
-  let y = cardY + 280;
+  let y = cardY + cardH + 60;
+  const stepGap = multi && f.tiers.length >= 3 ? 18 : 34;
   steps.forEach((step, i) => {
     ctx.beginPath();
     ctx.arc(104, y + 30, 30, 0, Math.PI * 2);
@@ -819,7 +957,7 @@ export async function renderSlide({ facts: f, settings: s, key, index, total }: 
     ctx.fillText(String(i + 1), 104, y + 31);
     ctx.textAlign = 'left';
     const after = fitText(ctx, step, 160, y + 8, SLIDE_W - 224, { weight: 700, size: 36, min: 28, maxLines: 2, color: '#fff', lineGap: 1.15 });
-    y = Math.max(after, y + 60) + 34;
+    y = Math.max(after, y + 60) + stepGap;
   });
   // URL pill
   ctx.font = font(800, 38);
