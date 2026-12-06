@@ -36,7 +36,17 @@ import {
 } from 'lucide-react';
 import { shopThumbProps } from '../lib/shopImage';
 import WishlistHeart from './components/WishlistHeart';
-import { getPriceRange, getUnitPrice, isBulkOnly } from '../lib/productPricing';
+import {
+  getCartonPricing,
+  getPriceRange,
+  getUnitPrice,
+  hasWholesaleTier,
+  isBulkOnly,
+  PriceTier,
+  resolvePriceTier,
+  startingTier,
+  TIER_LABEL,
+} from '../lib/productPricing';
 import { claimOrderForAccount } from '../lib/wishlist';
 
 type StoreSettings = {
@@ -140,11 +150,76 @@ function getProductMOQScope(product: Product, category?: Category | null): 'cate
   return 'item';
 }
 
+// All price levels for a product, each with its minimum order. Prices switch automatically by quantity.
+function PriceLadder({
+  product,
+  category,
+  size,
+  activeTier,
+  compact = false,
+}: {
+  product: Product;
+  category?: Category | null;
+  size?: string | null;
+  activeTier?: PriceTier | null;
+  compact?: boolean;
+}) {
+  const bulkOnly = isBulkOnly(product);
+  const moq = getProductWholesaleMOQ(product, category);
+  const scope = getProductMOQScope(product, category);
+  const carton = getCartonPricing(product);
+  const rows: { tier: PriceTier; price: number; note: string }[] = [];
+  if (!bulkOnly) rows.push({ tier: 'retail', price: getUnitPrice(product, 'retail', size), note: '1 pc+' });
+  if (hasWholesaleTier(product, moq)) {
+    rows.push({
+      tier: 'wholesale',
+      price: getUnitPrice(product, 'wholesale', size),
+      note: scope === 'category' ? `MOQ ${moq} pcs (mix${category?.name ? ` in ${category.name}` : ''})` : `MOQ ${moq} pcs`,
+    });
+  }
+  if (carton) rows.push({ tier: 'carton', price: getUnitPrice(product, 'carton', size), note: `MOQ ${carton.moq} pcs` });
+  if (rows.length < 2 && !bulkOnly) return null;
+
+  return (
+    <div className={`rounded-lg border border-stone-200 bg-white ${compact ? 'px-1.5 py-1' : 'px-2 py-1.5'} space-y-0.5`}>
+      {rows.map((r) => {
+        const active = activeTier === r.tier;
+        return (
+          <div key={r.tier} className={`rounded px-1 ${active ? 'bg-amber-50' : ''}`}>
+            <div className={`flex items-baseline justify-between gap-1.5 ${compact ? 'text-[10px]' : 'text-[10px] sm:text-[11px]'}`}>
+              <span className={`font-bold ${r.tier === 'retail' ? 'text-stone-700' : 'text-[#b86200]'}`}>{TIER_LABEL[r.tier]}</span>
+              {!compact && <span className="flex-1 truncate text-right text-stone-500">{r.note}</span>}
+              <span className="shrink-0 font-extrabold text-stone-900">₦{r.price.toLocaleString()}</span>
+            </div>
+            {compact && <div className="text-[9px] leading-tight text-stone-500">{r.note}</div>}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+// Price level for one cart line, from the quantities of every line in the same cart
+function tierForCartLine(item: CartItem, items: CartItem[], categoryMap: Map<string, Category>): PriceTier {
+  const cat = item.product.category_id ? categoryMap.get(item.product.category_id) : null;
+  const moq = getProductWholesaleMOQ(item.product, cat);
+  const scope = getProductMOQScope(item.product, cat);
+  const catId = item.product.category_id || 'uncategorized';
+  let itemQty = 0;
+  let catQty = 0;
+  for (const it of items) {
+    if (it.product.id === item.product.id) itemQty += it.quantity;
+    if ((it.product.category_id || 'uncategorized') === catId) catQty += it.quantity;
+  }
+  return resolvePriceTier(item.product, { itemQty, wholesaleQty: scope === 'category' ? catQty : itemQty, wholesaleMoq: moq });
+}
+
 // Wholesale Specification Matrix Modal
 function MatrixOrderModal({
   product,
   category,
   categoryQtyInCart = 0,
+  productQtyInCart = 0,
   onClose,
   onAddBatchToCart,
   onZoomImage,
@@ -152,6 +227,7 @@ function MatrixOrderModal({
   product: Product;
   category?: Category | null;
   categoryQtyInCart?: number;
+  productQtyInCart?: number;
   onClose: () => void;
   onAddBatchToCart: (
     items: { color: string | null; size: string | null; quantity: number }[]
@@ -279,22 +355,32 @@ function MatrixOrderModal({
     return Object.values(quantities).reduce((sum, q) => sum + (q || 0), 0);
   }, [quantities]);
 
-  // Subtotal respects optional per-size prices (falls back to the wholesale price)
+  const totalTowardsCategory = categoryQtyInCart + totalSelected;
+  const itemTotalWithCart = productQtyInCart + totalSelected;
+  const wholesaleQty = moqScope === 'category' ? totalTowardsCategory : itemTotalWithCart;
+  const carton = getCartonPricing(product);
+  const wholesaleAvailable = hasWholesaleTier(product, moq);
+  // Price level these pieces get, counting what is already in the cart
+  const tier = resolvePriceTier(product, { itemQty: itemTotalWithCart, wholesaleQty, wholesaleMoq: moq });
+
+  // Subtotal respects optional per-size prices
   const selectedSubtotal = useMemo(() => {
     let sum = 0;
     for (const [key, qty] of Object.entries(quantities)) {
       if (!qty) continue;
       const s = key.split(':::')[1] || null;
-      sum += qty * getUnitPrice(product, 'wholesale', s);
+      sum += qty * getUnitPrice(product, tier, s);
     }
     return sum;
-  }, [quantities, product]);
-  const priceRange = getPriceRange(product, 'wholesale', sizes);
+  }, [quantities, product, tier]);
+  const priceRange = getPriceRange(product, tier, sizes);
 
-  const totalTowardsCategory = categoryQtyInCart + totalSelected;
-  const progressPercent = moqScope === 'category'
-    ? Math.min(100, Math.round((totalTowardsCategory / moq) * 100))
-    : Math.min(100, Math.round((totalSelected / moq) * 100));
+  // Progress toward the next price level (or the bulk-only minimum)
+  let goal: { label: string; target: number; current: number } | null = null;
+  if (tier === 'retail' && wholesaleAvailable) goal = { label: 'Wholesale price', target: moq, current: wholesaleQty };
+  else if (bulkOnly && wholesaleQty < moq) goal = { label: 'minimum order', target: moq, current: wholesaleQty };
+  else if (carton && tier !== 'carton') goal = { label: 'Carton/Bulk price', target: carton.moq, current: itemTotalWithCart };
+  const progressPercent = goal ? Math.min(100, Math.round((goal.current / Math.max(1, goal.target)) * 100)) : 100;
 
   function handleConfirm() {
     if (totalSelected === 0) return;
@@ -337,7 +423,7 @@ function MatrixOrderModal({
             <div className="min-w-0">
               <div className="flex items-center gap-2">
                 <span className="rounded-md bg-[#fa9d26] px-2 py-0.5 text-[10px] font-bold text-white uppercase tracking-wider">
-                  Wholesale Variant Order Sheet
+                  {bulkOnly ? 'Wholesale · Bulk Order Sheet' : 'Batch Order Sheet'}
                 </span>
                 <span className="text-xs text-stone-500 font-medium">
                   {priceRange.min !== priceRange.max
@@ -376,27 +462,19 @@ function MatrixOrderModal({
           </div>
         </div>
 
-        {/* Scope Notice Banner */}
-        <div className="border-b border-amber-200/80 bg-amber-50/70 px-4 py-2 text-xs text-amber-900">
-          {moqScope === 'category' ? (
-            <div className="flex items-start gap-1.5">
-              <Sparkles className="h-4 w-4 text-[#fa9d26] shrink-0 mt-0.5" />
-              <div>
-                <strong>Category Bulk Purchase:</strong> Wholesale pricing applies once the combined order reaches <strong>{moq} pieces</strong> across this category.
-              </div>
+        {/* All price levels with their minimum orders */}
+        <div className="border-b border-amber-200/80 bg-amber-50/70 px-4 py-2 text-xs text-amber-900 space-y-1.5">
+          <div className="flex items-start gap-1.5">
+            {moqScope === 'category' ? <Sparkles className="h-4 w-4 text-[#fa9d26] shrink-0 mt-0.5" /> : <Box className="h-4 w-4 text-[#fa9d26] shrink-0 mt-0.5" />}
+            <div>
+              {bulkOnly ? (
+                <><strong>Wholesale · Bulk Purchase:</strong> Sold in bulk only. Minimum order is <strong>{moq} pieces</strong>{moqScope === 'category' ? ' across this category' : ''}.</>
+              ) : (
+                <><strong>Prices update automatically</strong> as your quantity reaches each minimum order.</>
+              )}
             </div>
-          ) : (
-            <div className="flex items-start gap-1.5">
-              <Box className="h-4 w-4 text-[#fa9d26] shrink-0 mt-0.5" />
-              <div>
-                {bulkOnly ? (
-                  <><strong>Wholesale · Bulk Purchase:</strong> This item is sold in bulk only. Minimum order is <strong>{moq} pieces</strong>. Choose the available sizes and colors below.</>
-                ) : (
-                  <><strong>Item Minimum Order:</strong> Wholesale pricing for this item starts at <strong>{moq} pieces</strong>. Choose the available sizes and colors below.</>
-                )}
-              </div>
-            </div>
-          )}
+          </div>
+          <PriceLadder product={product} category={category} activeTier={tier} />
         </div>
 
         {/* Color Tabs if colors exist */}
@@ -476,7 +554,7 @@ function MatrixOrderModal({
             {displayedColors.map((color) => {
               return displayedSizes.map((size) => {
                 const qty = getQty(color, size);
-                const unitPrice = getUnitPrice(product, 'wholesale', size);
+                const unitPrice = getUnitPrice(product, tier, size);
                 const rowTotal = qty * unitPrice;
 
                 return (
@@ -579,17 +657,11 @@ function MatrixOrderModal({
               <span className="font-semibold text-stone-700">
                 Selected for this design: <strong className="text-stone-900">{totalSelected}</strong> pcs
               </span>
-              {moqScope === 'category' ? (
-                <span className="text-[11px] font-bold text-stone-700">
-                  Category total across designs: <strong>{totalTowardsCategory}</strong> / {moq} pcs
-                </span>
-              ) : (
-                <span className={`text-[11px] font-bold ${totalSelected >= moq ? 'text-emerald-700' : 'text-[#d97706]'}`}>
-                  {totalSelected >= moq
-                    ? 'Item MOQ Reached!'
-                    : `Need ${moq - totalSelected} more pcs to reach ${moq} pcs MOQ`}
-                </span>
-              )}
+              <span className={`text-[11px] font-bold ${goal ? 'text-[#d97706]' : 'text-emerald-700'}`}>
+                {goal
+                  ? `Need ${Math.max(0, goal.target - goal.current)} more pcs for ${goal.label} (${goal.target} pcs${moqScope === 'category' && goal.label !== 'Carton/Bulk price' ? ' in category' : ''})`
+                  : `${TIER_LABEL[tier]} price applied`}
+              </span>
             </div>
             <div className="h-2 w-full overflow-hidden rounded-full bg-stone-200">
               <div
@@ -879,14 +951,12 @@ function formatCategoryPhrase(count: number, rawName: string): string {
 
 const ProductCard = React.memo(function ProductCard({
   product,
-  mode,
   categoryMap,
   onAddToCart,
   onOpenMatrix,
   onZoomImage,
 }: {
   product: Product;
-  mode: 'retail' | 'wholesale';
   categoryMap: Map<string, Category>;
   onAddToCart: (
     product: Product,
@@ -900,11 +970,11 @@ const ProductCard = React.memo(function ProductCard({
 }) {
   const productTitle = product.name || product.title || 'Product';
   const bulkOnly = isBulkOnly(product);
-  // Bulk-only items always behave as wholesale; normal items follow the shopper's Retail/Wholesale choice
-  const cardMode: 'retail' | 'wholesale' = bulkOnly ? 'wholesale' : mode;
   const cat = product.category_id ? (categoryMap.get(String(product.category_id)) || categoryMap.get(product.category_id)) : null;
   const moq = getProductWholesaleMOQ(product, cat);
   const moqScope = getProductMOQScope(product, cat);
+  // Retail, Wholesale and Carton/Bulk prices are all shown; the cart applies the right one by quantity
+  const hasBulkTiers = bulkOnly || hasWholesaleTier(product, moq) || Boolean(getCartonPricing(product));
 
   // Gather all available images with deep array/fallback parsing
   const allImages = useMemo(() => getProductAllImages(product), [product]);
@@ -984,11 +1054,10 @@ const ProductCard = React.memo(function ProductCard({
   const [activeImage, setActiveImage] = useState<string>(allImages[0] || '');
   const [selectedColor, setSelectedColor] = useState<string | null>(allColors[0] || null);
   const [selectedSize, setSelectedSize] = useState<string | null>(allSizes[0] || product.size || null);
-  const displayPrice = getUnitPrice(product, mode, selectedSize);
+  const displayPrice = getUnitPrice(product, startingTier(product), selectedSize);
 
-  // For category-level wholesale minimums, start at 1 piece so buyers can choose quantities per design
-  // For wholesale per-item MOQ, start at 1 if matrix/variants exist, or moq if no variants
-  const defaultQty = cardMode === 'wholesale' ? (moqScope === 'item' ? (hasVariants ? 1 : moq) : 1) : 1;
+  // Bulk-only items with a per-item MOQ and no variants start at the MOQ; everything else starts at 1
+  const defaultQty = bulkOnly && moqScope === 'item' && !hasVariants ? moq : 1;
   const [orderQty, setOrderQty] = useState<number>(defaultQty);
 
   // Active image falls back safely to first photo if current active is invalid
@@ -1088,7 +1157,7 @@ decoding="async"
                 Wholesale · Bulk
               </span>
             )}
-            {cardMode === 'wholesale' && (
+            {bulkOnly && (
               <span className="rounded-md bg-[#fa9d26] px-1.5 sm:px-2 py-0.5 text-[9px] sm:text-[10px] font-extrabold text-white shadow-xs tracking-wide uppercase">
                 {moqScope === 'category'
                   ? `Mix MOQ: ${moq}`
@@ -1146,12 +1215,19 @@ decoding="async"
               <span className="text-sm sm:text-lg font-black text-[#fa9d26] tracking-tight">
                 ₦{Number(displayPrice).toLocaleString()}
               </span>
-              {cardMode === 'wholesale' ? (
-                <span className="text-[10px] sm:text-xs font-semibold text-stone-500">/ piece (bulk)</span>
+              {bulkOnly ? (
+                <span className="text-[10px] sm:text-xs font-semibold text-stone-500">/ piece (wholesale)</span>
               ) : (
                 <span className="text-[10px] sm:text-xs font-medium text-stone-400">retail</span>
               )}
             </div>
+
+            {/* Every price level with its minimum order */}
+            {hasBulkTiers && (
+              <div className="mt-1.5">
+                <PriceLadder product={product} category={cat} size={selectedSize} compact />
+              </div>
+            )}
 
             {/* Compact Shipping Estimates */}
             <div className="mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[10px] sm:text-[11px]">
@@ -1269,7 +1345,7 @@ decoding="async"
             Wholesale · Bulk purchase: minimum {moq} pcs{moqScope === 'category' && cat ? ` across ${cat.name}` : ''}
           </p>
         )}
-        {cardMode === 'wholesale' && hasVariants && (
+        {hasBulkTiers && hasVariants && (
           <button
             type="button"
             onClick={() => onOpenMatrix(product)}
@@ -1321,7 +1397,6 @@ export default function StorefrontPage() {
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-  const [mode, setMode] = useState<'retail' | 'wholesale'>('retail');
   const [shippingMethod, setShippingMethod] = useState<'air' | 'sea'>('air');
   const [selectedCategory, setSelectedCategory] = useState<string>('all');
   const [focusProductId, setFocusProductId] = useState<string | null>(null);
@@ -1548,9 +1623,6 @@ export default function StorefrontPage() {
           if (restoredCart.length > 0) {
             setTimeout(() => {
               setCart(restoredCart);
-              if (data.m === 'wholesale' || data.m === 'retail') {
-                setMode(data.m);
-              }
               if (data.sm === 'air' || data.sm === 'sea') {
                 setShippingMethod(data.sm);
               }
@@ -1588,13 +1660,9 @@ export default function StorefrontPage() {
             }
             if (restoredCart.length > 0) {
               const rCart = restoredCart;
-              const rMode = saved.mode;
               const rShip = saved.shippingMethod;
               setTimeout(() => {
                 setCart(rCart);
-                if (rMode === 'wholesale' || rMode === 'retail') {
-                  setMode(rMode);
-                }
                 if (rShip === 'air' || rShip === 'sea') {
                   setShippingMethod(rShip);
                 }
@@ -1610,7 +1678,7 @@ export default function StorefrontPage() {
     }
   }, [products]);
 
-  // Save cart, pricing mode, and shipping method to phone/browser localStorage whenever updated
+  // Save cart and shipping method to phone/browser localStorage whenever updated
   useEffect(() => {
     if (!isInitialCartLoadRef.current || typeof window === 'undefined') return;
     try {
@@ -1622,7 +1690,6 @@ export default function StorefrontPage() {
           selectedColor: i.selectedColor || null,
           selectedImage: i.selectedImage || null,
         })),
-        mode,
         shippingMethod,
         updatedAt: Date.now(),
       };
@@ -1630,7 +1697,7 @@ export default function StorefrontPage() {
     } catch (e) {
       console.warn('Failed to save cart to localStorage:', e);
     }
-  }, [cart, mode, shippingMethod]);
+  }, [cart, shippingMethod]);
 
 
 
@@ -1697,10 +1764,10 @@ export default function StorefrontPage() {
   const [visibleProductCount, setVisibleProductCount] = useState<number>(32);
   const loadMoreSentinelRef = useRef<HTMLDivElement | null>(null);
 
-  // Reset pagination when category, search query, or pricing mode changes
+  // Reset pagination when category or search query changes
   useEffect(() => {
     setVisibleProductCount(32);
-  }, [selectedCategory, deferredSearchQuery, mode]);
+  }, [selectedCategory, deferredSearchQuery]);
 
   const visibleProducts = useMemo(() => {
     return filteredProducts.slice(0, visibleProductCount);
@@ -1737,13 +1804,54 @@ export default function StorefrontPage() {
   const categoryQtyMap = useMemo(() => {
     const map = new Map<string, number>();
     for (const item of cart) {
-      // In Retail mode only bulk-only items count toward a minimum
-      if (mode !== 'wholesale' && !isBulkOnly(item.product)) continue;
       const cId = item.product.category_id || 'uncategorized';
       map.set(cId, (map.get(cId) || 0) + item.quantity);
     }
     return map;
-  }, [cart, mode]);
+  }, [cart]);
+
+  // Pieces of each product in the cart (all sizes and colours together)
+  const productQtyMap = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const item of cart) map.set(item.product.id, (map.get(item.product.id) || 0) + item.quantity);
+    return map;
+  }, [cart]);
+
+  // Retail, Wholesale or Carton/Bulk price for a cart line, chosen automatically from the quantities
+  const getLineTier = useCallback(
+    (item: CartItem): PriceTier => {
+      const cat = item.product.category_id ? categoryMap.get(item.product.category_id) : null;
+      const moq = getProductWholesaleMOQ(item.product, cat);
+      const scope = getProductMOQScope(item.product, cat);
+      const itemQty = productQtyMap.get(item.product.id) || 0;
+      const wholesaleQty =
+        scope === 'category' ? categoryQtyMap.get(item.product.category_id || 'uncategorized') || 0 : itemQty;
+      return resolvePriceTier(item.product, { itemQty, wholesaleQty, wholesaleMoq: moq });
+    },
+    [categoryMap, productQtyMap, categoryQtyMap]
+  );
+
+  // "Add N more for Wholesale / Carton price" hint for a cart line
+  const getNextTierHint = useCallback(
+    (item: CartItem): string | null => {
+      const tier = getLineTier(item);
+      const cat = item.product.category_id ? categoryMap.get(item.product.category_id) : null;
+      const moq = getProductWholesaleMOQ(item.product, cat);
+      const scope = getProductMOQScope(item.product, cat);
+      const itemQty = productQtyMap.get(item.product.id) || 0;
+      const wholesaleQty =
+        scope === 'category' ? categoryQtyMap.get(item.product.category_id || 'uncategorized') || 0 : itemQty;
+      const carton = getCartonPricing(item.product);
+      if (tier === 'retail' && hasWholesaleTier(item.product, moq) && wholesaleQty < moq) {
+        return `Add ${moq - wholesaleQty} more${scope === 'category' ? ` from ${cat?.name || 'this category'}` : ''} for Wholesale ₦${getUnitPrice(item.product, 'wholesale', item.selectedSize).toLocaleString()}`;
+      }
+      if (carton && tier !== 'carton' && itemQty < carton.moq && !(isBulkOnly(item.product) && wholesaleQty < moq)) {
+        return `Add ${carton.moq - itemQty} more for Carton/Bulk ₦${getUnitPrice(item.product, 'carton', item.selectedSize).toLocaleString()}`;
+      }
+      return null;
+    },
+    [getLineTier, categoryMap, productQtyMap, categoryQtyMap]
+  );
 
   // A method is unavailable if any item in the cart has a blank or zero estimate for it.
   // Keep the customer's selected method unchanged; never silently switch to the other method.
@@ -1843,10 +1951,10 @@ export default function StorefrontPage() {
 
   const subtotal = useMemo(() => {
     return cart.reduce((sum, item) => {
-      const price = getUnitPrice(item.product, mode, item.selectedSize);
+      const price = getUnitPrice(item.product, getLineTier(item), item.selectedSize);
       return sum + Number(price || 0) * item.quantity;
     }, 0);
-  }, [cart, mode]);
+  }, [cart, getLineTier]);
 
   // Shipping fees purely based on per-item estimate, NO weight calculation
   const estimatedShipping = useMemo(() => {
@@ -1902,7 +2010,8 @@ export default function StorefrontPage() {
     const itemsMapped = itemsToSave.map((i) => ({
       productId: i.product.id,
       title: i.product.name || i.product.title || 'Product',
-      price: getUnitPrice(i.product, mode, i.selectedSize),
+      price: getUnitPrice(i.product, tierForCartLine(i, itemsToSave, categoryMap), i.selectedSize),
+      priceTier: tierForCartLine(i, itemsToSave, categoryMap),
       quantity: i.quantity,
       selectedSize: i.selectedSize || null,
       selectedColor: i.selectedColor || null,
@@ -1920,7 +2029,8 @@ export default function StorefrontPage() {
       items: itemsMapped,
       total_pieces: calculatedPieces,
       total_amount: calculatedAmount,
-      mode,
+      // Existing values only: any Wholesale or Carton/Bulk line marks the order as wholesale
+      mode: itemsMapped.some((it) => it.priceTier !== 'retail') ? 'wholesale' : 'retail',
       shipping_method: shippingMethod,
       est_shipping_fee: estimatedShipping,
       shipping_timeline: shippingTimeline,
@@ -1960,9 +2070,8 @@ export default function StorefrontPage() {
 
   // Check Wholesale MOQ requirements for Item-Level (default) and Category-Level scopes
   const wholesaleMoqWarnings = useMemo(() => {
-    // Wholesale mode: every item's minimum applies (unchanged).
-    // Retail mode: only bulk-only items have a minimum; normal retail items never do.
-    const moqCart = mode === 'wholesale' ? cart : cart.filter((item) => isBulkOnly(item.product));
+    // Only bulk-only items have a required minimum; other items simply pay the retail price below their MOQ.
+    const moqCart = cart.filter((item) => isBulkOnly(item.product));
     if (moqCart.length === 0) return [];
     const warnings: { name: string; required: number; current: number; scope: 'item' | 'category' }[] = [];
 
@@ -2018,7 +2127,7 @@ export default function StorefrontPage() {
     }
 
     return warnings;
-  }, [cart, mode, categoryMap]);
+  }, [cart, categoryMap]);
 
 
   function buildShareableCartUrl(): string {
@@ -2097,6 +2206,7 @@ export default function StorefrontPage() {
           product={matrixProduct}
           category={matrixProduct.category_id ? categoryMap.get(matrixProduct.category_id) : null}
           categoryQtyInCart={matrixProduct.category_id ? (categoryQtyMap.get(matrixProduct.category_id) || 0) : 0}
+          productQtyInCart={productQtyMap.get(matrixProduct.id) || 0}
           onClose={() => setMatrixProduct(null)}
           onAddBatchToCart={(items) => handleAddBatchToCart(matrixProduct, items)}
           onZoomImage={(url) => setZoomedImage(url)}
@@ -2315,7 +2425,7 @@ decoding="async"
                         <span className="text-[11px] font-bold text-[#b86200] group-hover:text-[#fa9d26] flex items-center gap-0.5">
                           View Items <ChevronRight className="h-3 w-3" />
                         </span>
-                        {isIphoneCases && mode === 'wholesale' && (
+                        {isIphoneCases && (
                           <span className="text-[9px] text-stone-400">Mix & match</span>
                         )}
                       </div>
@@ -2334,7 +2444,6 @@ decoding="async"
               <button
                 type="button"
                 onClick={() => {
-                  setRequestOrderType(mode);
                   setRequestShipping(shippingMethod);
                   setIsRequestModalOpen(true);
                 }}
@@ -2380,53 +2489,10 @@ decoding="async"
           </button>
         </div>
 
-        {/* Retail vs Wholesale Option & Shipping Selector at the top of All Products */}
+        {/* Shipping Selector at the top of All Products */}
         <div className="mb-4 rounded-2xl border border-stone-200 bg-white p-3.5 shadow-2xs sm:p-4 space-y-3.5">
+          {/* Shipping Method Option */}
           <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-            <div>
-              <div className="flex items-center gap-2">
-                <span className="text-[10px] font-bold uppercase tracking-wider text-stone-500">
-                  Pricing Mode
-                </span>
-                <span className="rounded-full bg-amber-100 px-2.5 py-0.5 text-[10px] font-extrabold text-[#b86200]">
-                  {mode === 'wholesale' ? 'Wholesale (Bulk MOQ Pricing)' : 'Retail (Single Item Pricing)'}
-                </span>
-              </div>
-              {mode === 'wholesale' && (
-                <p className="mt-1 text-xs text-stone-600">
-                  Wholesale prices for bulk purchases, minimum order applies
-                </p>
-              )}
-            </div>
-
-            <div className="inline-flex shrink-0 rounded-xl border border-stone-200 bg-stone-100 p-1">
-              <button
-                type="button"
-                onClick={() => setMode('retail')}
-                className={`rounded-lg px-4 py-2 text-xs font-bold transition ${
-                  mode === 'retail'
-                    ? 'bg-white text-stone-900 shadow-xs'
-                    : 'text-stone-600 hover:text-stone-900'
-                }`}
-              >
-                Retail
-              </button>
-              <button
-                type="button"
-                onClick={() => setMode('wholesale')}
-                className={`rounded-lg px-4 py-2 text-xs font-bold transition ${
-                  mode === 'wholesale'
-                    ? 'bg-[#fa9d26] text-white shadow-xs'
-                    : 'text-stone-600 hover:text-stone-900'
-                }`}
-              >
-                Wholesale
-              </button>
-            </div>
-          </div>
-
-          {/* Shipping Method Option below Wholesale/Retail */}
-          <div className="pt-3 border-t border-stone-100 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
             <div>
               <div className="flex items-center gap-2 flex-wrap">
                 <span className="text-[10px] font-bold uppercase tracking-wider text-stone-500">
@@ -2570,7 +2636,6 @@ decoding="async"
               type="button"
               onClick={() => {
                 if (searchQuery) setRequestItemName(searchQuery);
-                setRequestOrderType(mode);
                 setRequestShipping(shippingMethod);
                 setIsRequestModalOpen(true);
               }}
@@ -2606,7 +2671,6 @@ decoding="async"
                 <ProductCard
                   key={product.id}
                   product={product}
-                  mode={mode}
                   categoryMap={categoryMap}
                   onAddToCart={addToCart}
                   onOpenMatrix={handleOpenMatrix}
@@ -2777,10 +2841,12 @@ decoding="async"
           ) : (
             <div className="space-y-1.5">
               {cart.map((item, idx) => {
-                const unitPrice = getUnitPrice(item.product, mode, item.selectedSize) || 0;
+                const lineTier = getLineTier(item);
+                const unitPrice = getUnitPrice(item.product, lineTier, item.selectedSize) || 0;
+                const tierHint = getNextTierHint(item);
                 const fees = getProductShippingFees(item.product);
                 const unavailable = shippingMethod === 'air' ? !(fees.air > 0) : !(fees.sea > 0);
-                const bulkTag = mode !== 'wholesale' && isBulkOnly(item.product) ? 'Wholesale' : null;
+                const bulkTag = lineTier !== 'retail' ? TIER_LABEL[lineTier] : null;
                 const meta = [item.selectedSize, item.selectedColor, bulkTag].filter(Boolean).join(' · ');
                 return (
                 <div
@@ -2809,6 +2875,7 @@ decoding="async"
                       <span className="font-bold text-stone-900">₦{(unitPrice * item.quantity).toLocaleString()}</span>
                       {unavailable && <span className="font-medium text-red-600"> · No {shippingMethod}</span>}
                     </p>
+                    {tierHint && <p className="text-[10px] font-semibold leading-tight text-[#b86200]">{tierHint}</p>}
                   </div>
                   <div className="flex shrink-0 items-center rounded-md border border-stone-300 bg-white">
                     <button
@@ -2985,16 +3052,20 @@ decoding="async"
                   <span>Direct China Sourcing & Pricing Modes</span>
                 </div>
                 <p className="text-xs text-stone-600 leading-relaxed pl-7">
-                  We source quality products directly from verified Chinese suppliers at direct supplier prices. You can choose between two pricing modes:
+                  We source quality products directly from verified Chinese suppliers at direct supplier prices. Each item shows its prices with the minimum order (MOQ), and your cart applies the right price automatically:
                 </p>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pl-7 pt-1">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 pl-7 pt-1">
                   <div className="rounded-lg bg-white p-2.5 border border-stone-200/80">
-                    <p className="text-xs font-bold text-stone-900">Retail Mode</p>
-                    <p className="text-[11px] text-stone-500 mt-0.5">Shop single items for personal use at affordable preorder rates.</p>
+                    <p className="text-xs font-bold text-stone-900">Retail</p>
+                    <p className="text-[11px] text-stone-500 mt-0.5">Single items for personal use at affordable preorder rates.</p>
                   </div>
                   <div className="rounded-lg bg-white p-2.5 border border-stone-200/80">
-                    <p className="text-xs font-bold text-[#b86200]">Wholesale Mode</p>
-                    <p className="text-[11px] text-stone-500 mt-0.5">Discounted bulk factory rates for resellers. Minimum order quantities apply.</p>
+                    <p className="text-xs font-bold text-[#b86200]">Wholesale</p>
+                    <p className="text-[11px] text-stone-500 mt-0.5">Lower prices once you reach the wholesale MOQ.</p>
+                  </div>
+                  <div className="rounded-lg bg-white p-2.5 border border-stone-200/80">
+                    <p className="text-xs font-bold text-[#b86200]">Carton/Bulk</p>
+                    <p className="text-[11px] text-stone-500 mt-0.5">Best price on selected items when you reach the carton MOQ.</p>
                   </div>
                 </div>
               </div>
@@ -3313,7 +3384,6 @@ decoding="async"
           <button
             type="button"
             onClick={() => {
-              setRequestOrderType(mode);
               setRequestShipping(shippingMethod);
               setIsRequestModalOpen(true);
             }}

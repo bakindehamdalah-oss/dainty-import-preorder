@@ -8,7 +8,7 @@ import AdminSidebar, { AdminNavTarget } from './AdminSidebar';
 import AdminWishlists from './AdminWishlists';
 import SocialPublishing from './SocialPublishing';
 import ProductPricingExtras from './ProductPricingExtras';
-import { buildPricingMetaTags, getSizePrices, isBulkOnly, SizePriceMap } from '../../lib/productPricing';
+import { buildPricingMetaTags, getCartonPricing, getSizePrices, isBulkOnly, SizePriceMap } from '../../lib/productPricing';
 import { compressImageFiles } from '../../lib/imageCompressor';
 import { getShippingBatch, getNextBatchName } from '../../lib/shippingBatches';
 import { Session } from '@supabase/supabase-js';
@@ -75,6 +75,8 @@ type EditProductState = {
   images: string[];
   bulkOnly: boolean;
   sizePrices: SizePriceMap;
+  cartonPrice: string;
+  cartonMoq: string;
 };
 
 type EditCategoryState = {
@@ -145,6 +147,8 @@ type DraftPhotoItem = {
   description: string;
   bulkOnly?: boolean;
   sizePrices?: SizePriceMap;
+  cartonPrice?: string;
+  cartonMoq?: string;
 };
 
 
@@ -172,6 +176,15 @@ function getProductShippingFees(p: {
     air: hasAir && Number(p.est_shipping_fee_air) > 0 ? Number(p.est_shipping_fee_air) : 0,
     sea: hasSea && Number(p.est_shipping_fee_sea) > 0 ? Number(p.est_shipping_fee_sea) : 0,
   };
+}
+
+// Checks the optional bulk / carton pricing before saving. Returns a message, or null when fine.
+function pricingProblem(bulkOnly: boolean | undefined, wholesale: string, cartonPrice?: string, cartonMoq?: string): string | null {
+  const cp = Number(cartonPrice) || 0;
+  const cq = Number(cartonMoq) || 0;
+  if ((cp > 0) !== (cq > 0)) return 'Enter both the Carton/Bulk price and the carton MOQ, or leave both blank.';
+  if (bulkOnly && !(Number(wholesale) > 0)) return 'Bulk purchase only items need a wholesale price.';
+  return null;
 }
 
 function cleanProductDescription(description?: string | null): string {
@@ -390,6 +403,8 @@ export default function AdminPage() {
   const [sharedDescription, setSharedDescription] = useState('');
   const [sharedBulkOnly, setSharedBulkOnly] = useState(false);
   const [sharedSizePrices, setSharedSizePrices] = useState<SizePriceMap>({});
+  const [sharedCartonPrice, setSharedCartonPrice] = useState('');
+  const [sharedCartonMoq, setSharedCartonMoq] = useState('');
 
   // Auto-sync MOQ and scope from selected category
   useEffect(() => {
@@ -1096,6 +1111,20 @@ export default function AdminPage() {
     }
   }
 
+  function handleSharedCartonPriceChange(val: string) {
+    setSharedCartonPrice(val);
+    if (sameForAll) {
+      setDraftItems((prev) => prev.map((item) => ({ ...item, cartonPrice: val })));
+    }
+  }
+
+  function handleSharedCartonMoqChange(val: string) {
+    setSharedCartonMoq(val);
+    if (sameForAll) {
+      setDraftItems((prev) => prev.map((item) => ({ ...item, cartonMoq: val })));
+    }
+  }
+
   function handleSharedSizePricesChange(val: SizePriceMap) {
     setSharedSizePrices(val);
     if (sameForAll) {
@@ -1127,6 +1156,8 @@ export default function AdminPage() {
       description: sharedDescription !== '' ? sharedDescription : item.description,
       bulkOnly: sharedBulkOnly ? true : item.bulkOnly,
       sizePrices: Object.keys(sharedSizePrices).length > 0 ? sharedSizePrices : item.sizePrices,
+      cartonPrice: sharedCartonPrice.trim() !== '' ? sharedCartonPrice : item.cartonPrice,
+      cartonMoq: sharedCartonMoq.trim() !== '' ? sharedCartonMoq : item.cartonMoq,
     }));
   }
 
@@ -1250,6 +1281,8 @@ export default function AdminPage() {
           description: sameForAll ? sharedDescription : '',
           bulkOnly: sameForAll ? sharedBulkOnly : false,
           sizePrices: sameForAll ? sharedSizePrices : {},
+          cartonPrice: sameForAll ? sharedCartonPrice : '',
+          cartonMoq: sameForAll ? sharedCartonMoq : '',
         };
 
         setDraftItems((prev) => [...prev, newItem]);
@@ -1278,6 +1311,8 @@ export default function AdminPage() {
           description: sharedDescription || '',
           bulkOnly: sameForAll ? sharedBulkOnly : false,
           sizePrices: sameForAll ? sharedSizePrices : {},
+          cartonPrice: sameForAll ? sharedCartonPrice : '',
+          cartonMoq: sameForAll ? sharedCartonMoq : '',
         };
       });
 
@@ -1504,6 +1539,13 @@ export default function AdminPage() {
       return;
     }
 
+    const badPricing = itemsToPublish.find((item) => pricingProblem(item.bulkOnly, item.wholesalePrice, item.cartonPrice, item.cartonMoq));
+    if (badPricing) {
+      setSavingBatch(false);
+      setErrorMsg(`"${badPricing.name || 'Item'}": ${pricingProblem(badPricing.bulkOnly, badPricing.wholesalePrice, badPricing.cartonPrice, badPricing.cartonMoq)}`);
+      return;
+    }
+
     const selCat = categories.find((c) => c.id === selectedCategoryId);
 
     const payload = itemsToPublish.map((item, idx) => {
@@ -1563,6 +1605,8 @@ export default function AdminPage() {
         bulkOnly: Boolean(item.bulkOnly),
         sizePrices: item.sizePrices || {},
         sizes: sizesList,
+        cartonPrice: item.cartonPrice,
+        cartonMoq: item.cartonMoq,
       });
       if (pricingTags) descText = `${descText}\n${pricingTags}`;
 
@@ -1658,6 +1702,7 @@ export default function AdminPage() {
           : 1);
     const sizesFromMeta = getDescriptionList(p.description, 'sizes');
     const colorsFromMeta = getDescriptionList(p.description, 'colors');
+    const carton = getCartonPricing(p);
 
     setEditingProduct({
       id: p.id,
@@ -1676,6 +1721,8 @@ export default function AdminPage() {
       images: allImages,
       bulkOnly: isBulkOnly(p),
       sizePrices: getSizePrices(p),
+      cartonPrice: carton ? String(carton.price) : '',
+      cartonMoq: carton ? String(carton.moq) : '',
     });
   }
 
@@ -1691,6 +1738,12 @@ export default function AdminPage() {
     if (editingProduct.bulkOnly && !(Number(editingProduct.moq) >= 2)) {
       setSavingEdit(false);
       setErrorMsg('This item is marked Bulk purchase only. Set the MOQ to 2 or more pieces, or untick Bulk purchase only.');
+      return;
+    }
+    const editPricingProblem = pricingProblem(editingProduct.bulkOnly, editingProduct.wholesalePrice, editingProduct.cartonPrice, editingProduct.cartonMoq);
+    if (editPricingProblem) {
+      setSavingEdit(false);
+      setErrorMsg(editPricingProblem);
       return;
     }
     const retail = Number(editingProduct.retailPrice) || 0;
@@ -1734,6 +1787,8 @@ export default function AdminPage() {
       bulkOnly: editingProduct.bulkOnly,
       sizePrices: editingProduct.sizePrices,
       sizes: sizesList,
+      cartonPrice: editingProduct.cartonPrice,
+      cartonMoq: editingProduct.cartonMoq,
     });
     if (pricingTags) descText = `${descText}\n${pricingTags}`;
 
@@ -2526,9 +2581,10 @@ export default function AdminPage() {
                       type="number"
                       step="0.01"
                       value={sharedRetail}
+                      disabled={sharedBulkOnly}
                       onChange={(e) => handleSharedRetailChange(e.target.value)}
-                      placeholder="0"
-                      className="mt-1 w-full rounded-lg border border-stone-300 bg-white px-2.5 py-1.5 text-xs"
+                      placeholder={sharedBulkOnly ? 'Not used (bulk only)' : '0'}
+                      className="mt-1 w-full rounded-lg border border-stone-300 bg-white px-2.5 py-1.5 text-xs disabled:bg-stone-100 disabled:text-stone-400"
                     />
                   </div>
 
@@ -2618,8 +2674,12 @@ export default function AdminPage() {
                   bulkOnly={sharedBulkOnly}
                   moq={sharedMoq}
                   sizePrices={sharedSizePrices}
+                  cartonPrice={sharedCartonPrice}
+                  cartonMoq={sharedCartonMoq}
                   onBulkOnlyChange={handleSharedBulkOnlyChange}
                   onSizePricesChange={handleSharedSizePricesChange}
+                  onCartonPriceChange={handleSharedCartonPriceChange}
+                  onCartonMoqChange={handleSharedCartonMoqChange}
                 />
               </div>
             )}
@@ -2760,9 +2820,10 @@ export default function AdminPage() {
                           type="number"
                           step="0.01"
                           value={item.retailPrice}
+                          disabled={Boolean(item.bulkOnly)}
                           onChange={(e) => updateDraftItem(item.tempId, 'retailPrice', e.target.value)}
-                          placeholder="0"
-                          className="mt-0.5 w-full rounded-md border border-stone-300 px-2 py-1 text-xs"
+                          placeholder={item.bulkOnly ? 'Not used' : '0'}
+                          className="mt-0.5 w-full rounded-md border border-stone-300 px-2 py-1 text-xs disabled:bg-stone-100 disabled:text-stone-400"
                         />
                       </div>
 
@@ -2824,8 +2885,12 @@ export default function AdminPage() {
                       bulkOnly={Boolean(item.bulkOnly)}
                       moq={sameForAll && sharedMoq ? sharedMoq : item.moq}
                       sizePrices={item.sizePrices || {}}
+                      cartonPrice={sameForAll && sharedCartonPrice !== '' ? sharedCartonPrice : item.cartonPrice || ''}
+                      cartonMoq={sameForAll && sharedCartonMoq !== '' ? sharedCartonMoq : item.cartonMoq || ''}
                       onBulkOnlyChange={(v) => updateDraftItem(item.tempId, 'bulkOnly', v)}
                       onSizePricesChange={(v) => updateDraftItem(item.tempId, 'sizePrices', v)}
+                      onCartonPriceChange={(v) => updateDraftItem(item.tempId, 'cartonPrice', v)}
+                      onCartonMoqChange={(v) => updateDraftItem(item.tempId, 'cartonMoq', v)}
                     />
 
                     {/* Photo Gallery with multi-picture display, thumbnails, set main photo, and + Add More Photos */}
@@ -4362,11 +4427,14 @@ export default function AdminPage() {
                 {/* Pricing & MOQ Grid */}
                 <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 rounded-xl border border-stone-200 bg-stone-50/60 p-3.5">
                   <div className="space-y-1">
-                    <label className="text-xs font-bold text-stone-700">Retail Price (₦) *</label>
+                    <label className="text-xs font-bold text-stone-700">
+                      {editingProduct.bulkOnly ? 'Retail Price (not used, bulk only)' : 'Retail Price (₦) *'}
+                    </label>
                     <input
                       type="number"
                       min="0"
-                      required
+                      required={!editingProduct.bulkOnly}
+                      disabled={editingProduct.bulkOnly}
                       value={editingProduct.retailPrice}
                       onChange={(e) => setEditingProduct({ ...editingProduct, retailPrice: e.target.value })}
                       className="w-full rounded-lg border border-stone-300 bg-white px-3 py-1.5 text-xs font-bold text-stone-900 focus:border-stone-900 focus:outline-hidden"
@@ -4498,8 +4566,12 @@ export default function AdminPage() {
                   bulkOnly={editingProduct.bulkOnly}
                   moq={editingProduct.moq}
                   sizePrices={editingProduct.sizePrices}
+                  cartonPrice={editingProduct.cartonPrice}
+                  cartonMoq={editingProduct.cartonMoq}
                   onBulkOnlyChange={(v) => setEditingProduct({ ...editingProduct, bulkOnly: v })}
                   onSizePricesChange={(v) => setEditingProduct({ ...editingProduct, sizePrices: v })}
+                  onCartonPriceChange={(v) => setEditingProduct({ ...editingProduct, cartonPrice: v })}
+                  onCartonMoqChange={(v) => setEditingProduct({ ...editingProduct, cartonMoq: v })}
                 />
 
                 {/* Description / Notes */}

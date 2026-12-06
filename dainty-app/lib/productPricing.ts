@@ -1,13 +1,18 @@
 // Optional per-product pricing extras, stored as hidden metadata in the product description
 // (same pattern as MOQ / shipping tags) so products save on any database schema.
 //
-//  <!--dainty_bulk_only:1-->                      item is sold in bulk only (wholesale), minimum = its MOQ
-//  <!--dainty_size_prices:{"S":{"r":5000,"w":4500}}-->  optional price per size (r = retail, w = wholesale)
+//  <!--dainty_bulk_only:1-->                         item is sold in bulk only: only Wholesale and Carton/Bulk prices apply
+//  <!--dainty_carton:{"p":1200,"q":100}-->            optional Carton/Bulk price per piece (p) from q pieces of this item
+//  <!--dainty_size_prices:{"S":{"r":5000,"w":4500,"c":4000}}-->  optional price per size (retail / wholesale / carton)
 //
-// Products without these tags behave exactly as before.
+// Prices are chosen automatically from the quantity in the cart:
+//   below the wholesale MOQ -> Retail, from the wholesale MOQ -> Wholesale, from the carton MOQ -> Carton/Bulk.
+// Products without these tags behave as normal retail items.
 
-export type SizePriceEntry = { r?: number; w?: number };
+export type PriceTier = 'retail' | 'wholesale' | 'carton';
+export type SizePriceEntry = { r?: number; w?: number; c?: number };
 export type SizePriceMap = Record<string, SizePriceEntry>;
+export type CartonPricing = { price: number; moq: number };
 
 type PricedProduct = {
   description?: string | null;
@@ -17,6 +22,13 @@ type PricedProduct = {
 
 const BULK_RE = /<!--dainty_bulk_only:(1|true)-->/;
 const SIZE_PRICES_RE = /<!--dainty_size_prices:([\s\S]*?)-->/;
+const CARTON_RE = /<!--dainty_carton:([\s\S]*?)-->/;
+
+export const TIER_LABEL: Record<PriceTier, string> = {
+  retail: 'Retail',
+  wholesale: 'Wholesale',
+  carton: 'Carton/Bulk',
+};
 
 function normSize(s: string): string {
   return s.trim().toLowerCase().replace(/\s+/g, ' ');
@@ -29,6 +41,23 @@ function positive(n: unknown): number | undefined {
 
 export function isBulkOnly(product: PricedProduct | null | undefined): boolean {
   return Boolean(product?.description && BULK_RE.test(product.description));
+}
+
+/** Optional Carton/Bulk price (per piece) and the minimum pieces of this item to get it. */
+export function getCartonPricing(product: PricedProduct | null | undefined): CartonPricing | null {
+  const d = product?.description;
+  if (!d) return null;
+  const m = d.match(CARTON_RE);
+  if (!m) return null;
+  try {
+    const parsed = JSON.parse(m[1]) as Record<string, unknown>;
+    const price = positive(parsed?.p);
+    const moq = positive(parsed?.q);
+    if (!price || !moq) return null;
+    return { price, moq: Math.round(moq) };
+  } catch {
+    return null;
+  }
 }
 
 export function getSizePrices(product: PricedProduct | null | undefined): SizePriceMap {
@@ -46,9 +75,11 @@ export function getSizePrices(product: PricedProduct | null | undefined): SizePr
       const entry: SizePriceEntry = {};
       const r = positive(v.r);
       const w = positive(v.w);
+      const c = positive(v.c);
       if (r) entry.r = r;
       if (w) entry.w = w;
-      if (entry.r || entry.w) out[size.trim()] = entry;
+      if (c) entry.c = c;
+      if (entry.r || entry.w || entry.c) out[size.trim()] = entry;
     }
     return out;
   } catch {
@@ -70,41 +101,66 @@ function findSizeEntry(map: SizePriceMap, size?: string | null): SizePriceEntry 
   return undefined;
 }
 
-/** The pricing mode that actually applies to this product (bulk-only items are always wholesale). */
-export function effectiveMode(product: PricedProduct, mode: 'retail' | 'wholesale'): 'retail' | 'wholesale' {
-  return isBulkOnly(product) ? 'wholesale' : mode;
+/**
+ * Whether the product has a wholesale price level. Normal items need a wholesale price and an MOQ
+ * of 2 or more (an MOQ of 1 would give everyone the wholesale price). Bulk-only items always have it.
+ */
+export function hasWholesaleTier(product: PricedProduct, wholesaleMoq: number): boolean {
+  if (!(Number(product.wholesale_price) > 0)) return isBulkOnly(product);
+  return isBulkOnly(product) || wholesaleMoq >= 2;
 }
 
 /**
- * Unit price for a product in the current mode and (optional) selected size.
- * Normal items with no size prices return exactly what they did before.
+ * Price level that applies automatically from the quantities in the cart.
+ *  itemQty      = pieces of this product (all sizes/colours)
+ *  wholesaleQty = pieces counted toward the wholesale MOQ (the category total for category-wide MOQs)
  */
-export function getUnitPrice(
+export function resolvePriceTier(
   product: PricedProduct,
-  mode: 'retail' | 'wholesale',
-  size?: string | null
-): number {
+  opts: { itemQty: number; wholesaleQty: number; wholesaleMoq: number }
+): PriceTier {
+  const carton = getCartonPricing(product);
+  if (carton && opts.itemQty >= carton.moq) return 'carton';
+  if (isBulkOnly(product)) return 'wholesale';
+  if (hasWholesaleTier(product, opts.wholesaleMoq) && opts.wholesaleQty >= opts.wholesaleMoq) return 'wholesale';
+  return 'retail';
+}
+
+/**
+ * Unit price for a product at a price level and (optional) selected size.
+ * Bulk-only items never use the retail price.
+ */
+export function getUnitPrice(product: PricedProduct, tier: PriceTier, size?: string | null): number {
   const bulk = isBulkOnly(product);
   const retail = Number(product.retail_price) || 0;
   const wholesale = Number(product.wholesale_price) || 0;
-
-  let base: number;
-  if (bulk) base = wholesale > 0 ? wholesale : retail;
-  else base = mode === 'wholesale' ? wholesale : retail;
-
+  const carton = getCartonPricing(product);
   const entry = findSizeEntry(getSizePrices(product), size);
-  if (entry) {
-    if (bulk) return entry.w ?? entry.r ?? base;
-    const sized = mode === 'wholesale' ? entry.w : entry.r;
-    if (sized) return sized;
-  }
-  return base;
+
+  const wholesalePrice = (): number => {
+    if (entry?.w) return entry.w;
+    if (wholesale > 0) return wholesale;
+    return entry?.r ?? retail;
+  };
+
+  let effective: PriceTier = tier;
+  if (effective === 'carton' && !carton) effective = 'wholesale';
+  if (effective === 'retail' && bulk) effective = 'wholesale';
+
+  if (effective === 'carton') return entry?.c ?? carton!.price;
+  if (effective === 'wholesale') return wholesalePrice();
+  return entry?.r ?? retail;
+}
+
+/** The price level a product starts at (the main price shown on the card). */
+export function startingTier(product: PricedProduct): PriceTier {
+  return isBulkOnly(product) ? 'wholesale' : 'retail';
 }
 
 /** Lowest and highest unit price across sizes (for "from" labels). */
 export function getPriceRange(
   product: PricedProduct,
-  mode: 'retail' | 'wholesale',
+  tier: PriceTier,
   sizes: string[] = []
 ): { min: number; max: number } {
   let keys = sizes;
@@ -119,9 +175,9 @@ export function getPriceRange(
     }
     if (keys.length === 0) keys = Object.keys(getSizePrices(product));
   }
-  const prices = keys.map((s) => getUnitPrice(product, mode, s));
+  const prices = keys.map((s) => getUnitPrice(product, tier, s));
   if (prices.length === 0) {
-    const p = getUnitPrice(product, mode, null);
+    const p = getUnitPrice(product, tier, null);
     return { min: p, max: p };
   }
   return { min: Math.min(...prices), max: Math.max(...prices) };
@@ -132,17 +188,24 @@ export function buildPricingMetaTags(opts: {
   bulkOnly: boolean;
   sizePrices: SizePriceMap;
   sizes: string[];
+  cartonPrice?: string | number | null;
+  cartonMoq?: string | number | null;
 }): string {
   const tags: string[] = [];
   if (opts.bulkOnly) tags.push('<!--dainty_bulk_only:1-->');
+  const cartonPrice = positive(opts.cartonPrice);
+  const cartonMoq = positive(opts.cartonMoq);
+  const hasCarton = Boolean(cartonPrice && cartonMoq);
+  if (hasCarton) tags.push(`<!--dainty_carton:${JSON.stringify({ p: cartonPrice, q: Math.round(cartonMoq!) })}-->`);
   const allowed = new Set(opts.sizes.map(normSize));
   const clean: SizePriceMap = {};
   for (const [size, entry] of Object.entries(opts.sizePrices || {})) {
     if (!allowed.has(normSize(size))) continue;
-    const r = positive(entry?.r);
+    const r = opts.bulkOnly ? undefined : positive(entry?.r);
     const w = positive(entry?.w);
-    if (!r && !w) continue;
-    clean[size.trim()] = { ...(r ? { r } : {}), ...(w ? { w } : {}) };
+    const c = hasCarton ? positive(entry?.c) : undefined;
+    if (!r && !w && !c) continue;
+    clean[size.trim()] = { ...(r ? { r } : {}), ...(w ? { w } : {}), ...(c ? { c } : {}) };
   }
   if (Object.keys(clean).length > 0) {
     // JSON never contains "--" from numbers/keys unless a size name does; neutralise it to keep the comment valid.

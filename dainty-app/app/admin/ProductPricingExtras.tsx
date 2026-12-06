@@ -12,41 +12,54 @@ function splitSizes(text: string): string[] {
 }
 
 /**
- * Optional extras for a product: "Bulk purchase only" (uses the MOQ as a required minimum)
- * and an optional price per size. Leaving everything empty keeps the product a normal item.
+ * Optional extras for a product: "Bulk purchase only", an optional Carton/Bulk price (per piece, with its own MOQ)
+ * and an optional price per size. Leaving everything empty keeps the product a normal retail item.
  */
 export default function ProductPricingExtras({
   sizesText,
   bulkOnly,
   moq,
   sizePrices,
+  cartonPrice,
+  cartonMoq,
   onBulkOnlyChange,
   onSizePricesChange,
+  onCartonPriceChange,
+  onCartonMoqChange,
   compact = false,
 }: {
   sizesText: string;
   bulkOnly: boolean;
   moq: string;
   sizePrices: SizePriceMap;
+  cartonPrice: string;
+  cartonMoq: string;
   onBulkOnlyChange: (v: boolean) => void;
   onSizePricesChange: (v: SizePriceMap) => void;
+  onCartonPriceChange: (v: string) => void;
+  onCartonMoqChange: (v: string) => void;
   compact?: boolean;
 }) {
   const sizes = splitSizes(sizesText);
   const moqNum = Number(moq) || 0;
+  const cartonPriceNum = Number(cartonPrice) || 0;
+  const cartonMoqNum = Number(cartonMoq) || 0;
+  const hasCarton = cartonPriceNum > 0 && cartonMoqNum > 0;
+  const cartonHalf = (cartonPriceNum > 0) !== (cartonMoqNum > 0);
 
-  function setPrice(size: string, field: 'r' | 'w', raw: string) {
+  function setPrice(size: string, field: 'r' | 'w' | 'c', raw: string) {
     const next: SizePriceMap = { ...sizePrices };
     const entry = { ...(next[size] || {}) };
     const n = Number(raw);
     if (raw.trim() === '' || !Number.isFinite(n) || n <= 0) delete entry[field];
     else entry[field] = n;
-    if (entry.r || entry.w) next[size] = entry;
+    if (entry.r || entry.w || entry.c) next[size] = entry;
     else delete next[size];
     onSizePricesChange(next);
   }
 
   const text = compact ? 'text-[11px]' : 'text-xs';
+  const cols = hasCarton ? 'grid-cols-[1fr_1fr_1fr_1fr]' : 'grid-cols-[1fr_1fr_1fr]';
 
   return (
     <div className={`rounded-xl border border-stone-200 bg-white ${compact ? 'p-2.5' : 'p-3.5'} space-y-3`}>
@@ -60,15 +73,57 @@ export default function ProductPricingExtras({
         <span>
           <span className="font-bold text-stone-800">Bulk purchase only (optional)</span>
           <span className="block text-[10px] text-stone-500 font-normal">
-            Tick for items customers must buy in quantity. It shows as Wholesale · Bulk purchase, uses the wholesale price, and
-            needs at least the MOQ{moqNum > 0 ? ` (${moqNum} pcs)` : ''} to check out, even when shoppers are on Retail.
-            Leave unticked for normal retail items.
+            Tick for items customers must buy in quantity. Only the Wholesale and Carton/Bulk prices are shown (no retail
+            price), and customers need at least the MOQ{moqNum > 0 ? ` (${moqNum} pcs)` : ''} to check out. Leave unticked
+            for normal retail items.
           </span>
           {bulkOnly && moqNum < 2 && (
             <span className="mt-1 block text-[10px] font-semibold text-red-600">Set the MOQ to 2 or more pieces for a bulk-only item.</span>
           )}
         </span>
       </label>
+
+      <div className="border-t border-stone-100 pt-2.5 space-y-1.5">
+        <div className={`flex items-center justify-between ${text}`}>
+          <span className="font-bold text-stone-800">Carton/Bulk price (optional)</span>
+          <span className="text-[10px] text-stone-400">Leave blank if not sold by carton</span>
+        </div>
+        <div className="grid grid-cols-2 gap-1.5">
+          <div>
+            <label className="block text-[10px] font-semibold text-stone-500">Price per piece (₦)</label>
+            <input
+              type="number"
+              min="0"
+              step="0.01"
+              value={cartonPrice}
+              onChange={(e) => onCartonPriceChange(e.target.value)}
+              placeholder="e.g. 1200"
+              className="mt-0.5 w-full rounded-md border border-amber-300 bg-amber-50/40 px-2 py-1 text-[11px]"
+            />
+          </div>
+          <div>
+            <label className="block text-[10px] font-semibold text-stone-500">Carton MOQ (pieces)</label>
+            <input
+              type="number"
+              min="1"
+              step="1"
+              value={cartonMoq}
+              onChange={(e) => onCartonMoqChange(e.target.value)}
+              placeholder="e.g. 100"
+              className="mt-0.5 w-full rounded-md border border-amber-300 bg-amber-50/40 px-2 py-1 text-[11px]"
+            />
+          </div>
+        </div>
+        <p className="text-[10px] text-stone-500">
+          Customers get this price automatically once they order the carton MOQ of this item.
+        </p>
+        {cartonHalf && (
+          <p className="text-[10px] font-semibold text-red-600">Enter both the carton price and the carton MOQ, or leave both blank.</p>
+        )}
+        {hasCarton && moqNum > 1 && cartonMoqNum <= moqNum && (
+          <p className="text-[10px] font-semibold text-amber-700">Tip: the carton MOQ is usually higher than the wholesale MOQ ({moqNum} pcs).</p>
+        )}
+      </div>
 
       {sizes.length > 0 && (
         <div className="border-t border-stone-100 pt-2.5">
@@ -77,15 +132,16 @@ export default function ProductPricingExtras({
             <span className="text-[10px] text-stone-400">Leave blank to use the main price</span>
           </div>
           <div className="mt-1.5 space-y-1.5">
-            <div className="grid grid-cols-[1fr_1fr_1fr] gap-1.5 text-[10px] font-semibold text-stone-500">
+            <div className={`grid ${cols} gap-1.5 text-[10px] font-semibold text-stone-500`}>
               <span>Size</span>
               <span>{bulkOnly ? 'Retail (not used)' : 'Retail (₦)'}</span>
               <span>Wholesale (₦)</span>
+              {hasCarton && <span>Carton (₦)</span>}
             </div>
             {sizes.map((size) => {
               const entry = sizePrices[size] || {};
               return (
-                <div key={size} className="grid grid-cols-[1fr_1fr_1fr] items-center gap-1.5">
+                <div key={size} className={`grid ${cols} items-center gap-1.5`}>
                   <span className="truncate text-[11px] font-semibold text-stone-800" title={size}>{size}</span>
                   <input
                     type="number"
@@ -106,6 +162,17 @@ export default function ProductPricingExtras({
                     placeholder="Main price"
                     className="w-full rounded-md border border-amber-300 bg-amber-50/40 px-2 py-1 text-[11px]"
                   />
+                  {hasCarton && (
+                    <input
+                      type="number"
+                      min="0"
+                      step="0.01"
+                      value={entry.c ?? ''}
+                      onChange={(e) => setPrice(size, 'c', e.target.value)}
+                      placeholder="Carton price"
+                      className="w-full rounded-md border border-amber-300 bg-amber-50/40 px-2 py-1 text-[11px]"
+                    />
+                  )}
                 </div>
               );
             })}
