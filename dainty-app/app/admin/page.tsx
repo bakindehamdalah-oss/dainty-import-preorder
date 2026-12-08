@@ -8,6 +8,8 @@ import AdminSidebar, { AdminNavTarget } from './AdminSidebar';
 import AdminWishlists from './AdminWishlists';
 import SocialPublishing from './SocialPublishing';
 import ProductPricingExtras from './ProductPricingExtras';
+import ProductAddOns from './ProductAddOns';
+import { buildExtrasMetaTag, ExtraDraft, extrasToDrafts, getProductExtras, incompleteExtra } from '../../lib/productExtras';
 import { buildPricingMetaTags, getCartonPricing, getSizePrices, isBulkOnly, SizePriceMap } from '../../lib/productPricing';
 import { compressImageFiles } from '../../lib/imageCompressor';
 import { getShippingBatch, getNextBatchName } from '../../lib/shippingBatches';
@@ -77,6 +79,7 @@ type EditProductState = {
   sizePrices: SizePriceMap;
   cartonPrice: string;
   cartonMoq: string;
+  extras: ExtraDraft[];
 };
 
 type EditCategoryState = {
@@ -149,6 +152,7 @@ type DraftPhotoItem = {
   sizePrices?: SizePriceMap;
   cartonPrice?: string;
   cartonMoq?: string;
+  extras?: ExtraDraft[];
 };
 
 
@@ -402,6 +406,7 @@ export default function AdminPage() {
   const [sharedSeaShipping, setSharedSeaShipping] = useState('');
   const [sharedDescription, setSharedDescription] = useState('');
   const [sharedBulkOnly, setSharedBulkOnly] = useState(false);
+  const [sharedExtras, setSharedExtras] = useState<ExtraDraft[]>([]);
   const [sharedSizePrices, setSharedSizePrices] = useState<SizePriceMap>({});
   const [sharedCartonPrice, setSharedCartonPrice] = useState('');
   const [sharedCartonMoq, setSharedCartonMoq] = useState('');
@@ -1111,6 +1116,13 @@ export default function AdminPage() {
     }
   }
 
+  function handleSharedExtrasChange(val: ExtraDraft[]) {
+    setSharedExtras(val);
+    if (sameForAll) {
+      setDraftItems((prev) => prev.map((item) => ({ ...item, extras: val })));
+    }
+  }
+
   function handleSharedCartonPriceChange(val: string) {
     setSharedCartonPrice(val);
     if (sameForAll) {
@@ -1158,6 +1170,7 @@ export default function AdminPage() {
       sizePrices: Object.keys(sharedSizePrices).length > 0 ? sharedSizePrices : item.sizePrices,
       cartonPrice: sharedCartonPrice.trim() !== '' ? sharedCartonPrice : item.cartonPrice,
       cartonMoq: sharedCartonMoq.trim() !== '' ? sharedCartonMoq : item.cartonMoq,
+      extras: sharedExtras.length > 0 ? sharedExtras : item.extras,
     }));
   }
 
@@ -1283,6 +1296,7 @@ export default function AdminPage() {
           sizePrices: sameForAll ? sharedSizePrices : {},
           cartonPrice: sameForAll ? sharedCartonPrice : '',
           cartonMoq: sameForAll ? sharedCartonMoq : '',
+          extras: sameForAll ? sharedExtras : [],
         };
 
         setDraftItems((prev) => [...prev, newItem]);
@@ -1313,6 +1327,7 @@ export default function AdminPage() {
           sizePrices: sameForAll ? sharedSizePrices : {},
           cartonPrice: sameForAll ? sharedCartonPrice : '',
           cartonMoq: sameForAll ? sharedCartonMoq : '',
+          extras: sameForAll ? sharedExtras : [],
         };
       });
 
@@ -1546,6 +1561,13 @@ export default function AdminPage() {
       return;
     }
 
+    const badExtra = itemsToPublish.find((item) => incompleteExtra(item.extras));
+    if (badExtra) {
+      setSavingBatch(false);
+      setErrorMsg(`"${badExtra.name || 'Item'}": each optional extra needs a name and a price, or remove it.`);
+      return;
+    }
+
     const selCat = categories.find((c) => c.id === selectedCategoryId);
 
     const payload = itemsToPublish.map((item, idx) => {
@@ -1609,6 +1631,8 @@ export default function AdminPage() {
         cartonMoq: item.cartonMoq,
       });
       if (pricingTags) descText = `${descText}\n${pricingTags}`;
+      const extrasTag = buildExtrasMetaTag(item.extras);
+      if (extrasTag) descText = `${descText}\n${extrasTag}`;
 
       return {
         name: cleanName,
@@ -1723,6 +1747,7 @@ export default function AdminPage() {
       sizePrices: getSizePrices(p),
       cartonPrice: carton ? String(carton.price) : '',
       cartonMoq: carton ? String(carton.moq) : '',
+      extras: extrasToDrafts(getProductExtras(p)),
     });
   }
 
@@ -1744,6 +1769,11 @@ export default function AdminPage() {
     if (editPricingProblem) {
       setSavingEdit(false);
       setErrorMsg(editPricingProblem);
+      return;
+    }
+    if (incompleteExtra(editingProduct.extras)) {
+      setSavingEdit(false);
+      setErrorMsg('Each optional extra needs a name and a price, or remove it.');
       return;
     }
     const retail = Number(editingProduct.retailPrice) || 0;
@@ -1791,6 +1821,8 @@ export default function AdminPage() {
       cartonMoq: editingProduct.cartonMoq,
     });
     if (pricingTags) descText = `${descText}\n${pricingTags}`;
+    const extrasTag = buildExtrasMetaTag(editingProduct.extras);
+    if (extrasTag) descText = `${descText}\n${extrasTag}`;
 
     const payload: Record<string, unknown> = {
       name: cleanName,
@@ -2681,6 +2713,9 @@ export default function AdminPage() {
                   onCartonPriceChange={handleSharedCartonPriceChange}
                   onCartonMoqChange={handleSharedCartonMoqChange}
                 />
+
+                {/* Optional extras customers can add (shared by all) */}
+                <ProductAddOns compact extras={sharedExtras} onChange={handleSharedExtrasChange} />
               </div>
             )}
           </div>
@@ -2892,6 +2927,9 @@ export default function AdminPage() {
                       onCartonPriceChange={(v) => updateDraftItem(item.tempId, 'cartonPrice', v)}
                       onCartonMoqChange={(v) => updateDraftItem(item.tempId, 'cartonMoq', v)}
                     />
+
+                    {/* Optional extras customers can add */}
+                    <ProductAddOns compact extras={item.extras || []} onChange={(v) => updateDraftItem(item.tempId, 'extras', v)} />
 
                     {/* Photo Gallery with multi-picture display, thumbnails, set main photo, and + Add More Photos */}
                     <div className="rounded-xl border border-stone-200 bg-stone-50/70 p-3 space-y-2">
@@ -4573,6 +4611,9 @@ export default function AdminPage() {
                   onCartonPriceChange={(v) => setEditingProduct({ ...editingProduct, cartonPrice: v })}
                   onCartonMoqChange={(v) => setEditingProduct({ ...editingProduct, cartonMoq: v })}
                 />
+
+                {/* Optional extras customers can add */}
+                <ProductAddOns extras={editingProduct.extras} onChange={(v) => setEditingProduct({ ...editingProduct, extras: v })} />
 
                 {/* Description / Notes */}
                 <div className="space-y-1">

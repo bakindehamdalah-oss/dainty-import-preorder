@@ -10,6 +10,7 @@ import { uploadAndSavePaymentReceipt } from '../../lib/receiptUpload';
 import { WhatsAppIcon } from '../components/WhatsAppIcon';
 import { addPastItemToCart, getAllSavedReviews, getReviewKey, ProductReview } from '../../lib/reviews';
 import { shopThumbProps } from '../../lib/shopImage';
+import { isExtraLineId } from '../../lib/productExtras';
 
 type OrderItem = {
   productId: string;
@@ -492,6 +493,7 @@ export default function TrackOrderPage() {
                         <ShoppingBag className="h-3 w-3 text-[#fa9d26]" />
                         <span>Order Again</span>
                       </button>
+                      {!isExtraLineId(item.productId) && (
                       <button
                         type="button"
                         onClick={() => setActiveReviewItem({ orderId: order.id, item })}
@@ -500,6 +502,7 @@ export default function TrackOrderPage() {
                         <Star className={`h-3 w-3 ${savedReview ? 'fill-amber-400 text-amber-500' : 'fill-white text-white'}`} />
                         <span>{savedReview ? `${savedReview.rating}★ Reviewed` : 'Review Item'}</span>
                       </button>
+                      )}
                     </div>
                   ) : null}
                 </div>

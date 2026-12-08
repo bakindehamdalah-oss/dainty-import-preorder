@@ -48,6 +48,7 @@ import {
   TIER_LABEL,
 } from '../lib/productPricing';
 import { claimOrderForAccount } from '../lib/wishlist';
+import { extraLineId, getProductExtras, isExtraLineId, parseExtraLineId, ProductExtra } from '../lib/productExtras';
 
 type StoreSettings = {
   id: number;
@@ -99,6 +100,114 @@ type CartItem = {
   selectedSize?: string | null;
   selectedImage?: string | null;
 };
+
+// ---------- Optional extras (e.g. pillowcases with a blanket, a box with a watch) ----------
+// An extra is added to the cart as its own line with its own quantity. It is a plain retail line:
+// no MOQ, no wholesale/carton price, no category count and no shipping estimate of its own.
+const EXTRA_CATEGORY = '__extra__';
+type ExtraPicks = Record<string, number>;
+
+function makeExtraProduct(parent: Product, extra: ProductExtra): Product {
+  const parentName = parent.name || parent.title || 'Product';
+  const name = `${parentName} – ${extra.name}`;
+  const image = extra.image || parent.image_url || null;
+  return {
+    id: extraLineId(parent.id, extra.id),
+    category_id: EXTRA_CATEGORY,
+    name,
+    title: name,
+    size: null,
+    sizes: null,
+    size_options: null,
+    wholesale_moq: null,
+    min_order_qty: null,
+    moq_scope: 'item',
+    description: null,
+    image_url: image,
+    images: image ? [image] : null,
+    colors: null,
+    color_options: null,
+    variants: null,
+    retail_price: extra.price,
+    wholesale_price: 0,
+    est_shipping_fee: 0,
+    est_shipping_fee_air: null,
+    est_shipping_fee_sea: null,
+  };
+}
+
+/** Finds the product for a saved cart line, including optional extras (priced from the current product). */
+function resolveCartProduct(products: Product[], id: string): Product | null {
+  const direct = products.find((p) => p.id === id);
+  if (direct) return direct;
+  const ref = parseExtraLineId(id);
+  if (!ref) return null;
+  const parent = products.find((p) => p.id === ref.productId);
+  if (!parent) return null;
+  const extra = getProductExtras(parent).find((e) => e.id === ref.extraId);
+  return extra ? makeExtraProduct(parent, extra) : null;
+}
+
+function ExtrasPicker({
+  extras,
+  picks,
+  onChange,
+  large = false,
+}: {
+  extras: ProductExtra[];
+  picks: ExtraPicks;
+  onChange: (next: ExtraPicks) => void;
+  large?: boolean;
+}) {
+  if (extras.length === 0) return null;
+  const setQty = (id: string, qty: number) => onChange({ ...picks, [id]: Math.max(0, qty) });
+  const txt = large ? 'text-xs' : 'text-[10px] sm:text-[11px]';
+  return (
+    <div className="space-y-1" data-testid="extras-picker">
+      <p className={`${txt} font-bold text-stone-600`}>Optional extras</p>
+      {extras.map((ex) => {
+        const qty = picks[ex.id] || 0;
+        const on = qty > 0;
+        return (
+          <div
+            key={ex.id}
+            className={`flex items-center gap-1.5 rounded-lg border px-1.5 py-1 transition ${on ? 'border-[#fa9d26] bg-amber-50' : 'border-stone-200 bg-white'}`}
+          >
+            <button
+              type="button"
+              onClick={() => setQty(ex.id, on ? 0 : 1)}
+              aria-pressed={on}
+              className="flex min-w-0 flex-1 items-center gap-1.5 text-left"
+              data-testid="extra-toggle"
+            >
+              <span className={`flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded border ${on ? 'border-[#fa9d26] bg-[#fa9d26]' : 'border-stone-300 bg-white'}`}>
+                {on && <Check className="h-2.5 w-2.5 text-white" />}
+              </span>
+              {ex.image && (
+                <img {...shopThumbProps(ex.image)} alt="" loading="lazy" decoding="async" className={`${large ? 'h-9 w-9' : 'h-6 w-6 sm:h-7 sm:w-7'} shrink-0 rounded border border-stone-200 bg-white object-contain`} />
+              )}
+              <span className="min-w-0">
+                <span className={`block truncate ${txt} font-semibold text-stone-800`}>{ex.name}</span>
+                <span className={`block ${large ? 'text-[11px]' : 'text-[10px]'} font-bold text-[#b86200]`}>+₦{ex.price.toLocaleString()} each</span>
+              </span>
+            </button>
+            {on && (
+              <div className="flex shrink-0 items-center rounded-md border border-stone-200 bg-white">
+                <button type="button" onClick={() => setQty(ex.id, qty - 1)} className="p-0.5 text-stone-600 hover:bg-stone-100" aria-label={`Fewer ${ex.name}`}>
+                  <Minus className="h-3 w-3" />
+                </button>
+                <span className="min-w-4 px-0.5 text-center text-[11px] font-bold text-stone-900" data-testid="extra-qty">{qty}</span>
+                <button type="button" onClick={() => setQty(ex.id, qty + 1)} className="p-0.5 text-stone-600 hover:bg-stone-100" aria-label={`More ${ex.name}`}>
+                  <Plus className="h-3 w-3" />
+                </button>
+              </div>
+            )}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
 
 // Extract wholesale MOQ: strictly per item by default unless category MOQ is explicitly stated
 function getProductWholesaleMOQ(product: Product, category?: Category | null): number {
@@ -222,6 +331,7 @@ function MatrixOrderModal({
   productQtyInCart = 0,
   onClose,
   onAddBatchToCart,
+  onAddExtras,
   onZoomImage,
 }: {
   product: Product;
@@ -232,9 +342,12 @@ function MatrixOrderModal({
   onAddBatchToCart: (
     items: { color: string | null; size: string | null; quantity: number }[]
   ) => void;
+  onAddExtras?: (product: Product, picks: ExtraPicks) => void;
   onZoomImage: (url: string) => void;
 }) {
   const productTitle = product.name || product.title || 'Product';
+  const extras = useMemo(() => getProductExtras(product), [product]);
+  const [extraPicks, setExtraPicks] = useState<ExtraPicks>({});
   const moq = getProductWholesaleMOQ(product, category);
   const moqScope = getProductMOQScope(product, category);
   const bulkOnly = isBulkOnly(product);
@@ -396,6 +509,7 @@ function MatrixOrderModal({
       }
     }
     onAddBatchToCart(items);
+    if (onAddExtras && Object.values(extraPicks).some((q) => q > 0)) onAddExtras(product, extraPicks);
     onClose();
   }
 
@@ -651,6 +765,7 @@ function MatrixOrderModal({
 
         {/* Sticky Footer with Progress & Add Button */}
         <div className="border-t border-stone-200 bg-stone-50 p-4 space-y-3">
+          {extras.length > 0 && <ExtrasPicker extras={extras} picks={extraPicks} onChange={setExtraPicks} large />}
           {/* Progress bar towards MOQ */}
           <div>
             <div className="flex items-center justify-between text-xs mb-1.5">
@@ -953,6 +1068,7 @@ const ProductCard = React.memo(function ProductCard({
   product,
   categoryMap,
   onAddToCart,
+  onAddExtras,
   onOpenMatrix,
   onZoomImage,
 }: {
@@ -965,9 +1081,13 @@ const ProductCard = React.memo(function ProductCard({
     selectedImage: string | null,
     quantity: number
   ) => void;
+  onAddExtras?: (product: Product, picks: ExtraPicks) => void;
   onOpenMatrix: (product: Product) => void;
   onZoomImage: (url: string) => void;
 }) {
+  const extras = useMemo(() => getProductExtras(product), [product]);
+  const [extraPicks, setExtraPicks] = useState<ExtraPicks>({});
+  const extraCount = Object.values(extraPicks).reduce((sum, q) => sum + (q > 0 ? q : 0), 0);
   const productTitle = product.name || product.title || 'Product';
   const bulkOnly = isBulkOnly(product);
   const cat = product.category_id ? (categoryMap.get(String(product.category_id)) || categoryMap.get(product.category_id)) : null;
@@ -1339,6 +1459,8 @@ decoding="async"
           </div>
         </div>
 
+        {extras.length > 0 && <ExtrasPicker extras={extras} picks={extraPicks} onChange={setExtraPicks} />}
+
         {/* Multi-Variant Batch Order button if item has variants in wholesale */}
         {bulkOnly && (
           <p className="text-[10px] sm:text-[11px] font-semibold text-[#b86200] leading-snug">
@@ -1359,11 +1481,17 @@ decoding="async"
         {/* Temu Style Orange Add to Preorder Cart Button */}
         <button
           type="button"
-          onClick={() => onAddToCart(product, selectedColor, selectedSize, displayActiveImage, orderQty)}
+          onClick={() => {
+            onAddToCart(product, selectedColor, selectedSize, displayActiveImage, orderQty);
+            if (extraCount > 0 && onAddExtras) {
+              onAddExtras(product, extraPicks);
+              setExtraPicks({});
+            }
+          }}
           className="w-full flex items-center justify-center gap-1 rounded-lg sm:rounded-xl bg-[#fa9d26] hover:bg-[#e68a15] text-white py-1.5 sm:py-2 text-[11px] sm:text-xs font-bold transition shadow-xs active:scale-98"
         >
           <Plus className="h-3.5 w-3.5" />
-          <span>Add {orderQty} to Cart</span>
+          <span>Add {orderQty} to Cart{extraCount > 0 ? ` + ${extraCount} extra${extraCount === 1 ? '' : 's'}` : ''}</span>
         </button>
       </div>
     </div>
@@ -1608,7 +1736,7 @@ export default function StorefrontPage() {
         if (data && Array.isArray(data.c)) {
           const restoredCart: CartItem[] = [];
           for (const item of data.c) {
-            const prod = products.find((p) => p.id === item.p);
+            const prod = resolveCartProduct(products, String(item.p || ''));
             if (prod) {
               restoredCart.push({
                 product: prod,
@@ -1647,7 +1775,7 @@ export default function StorefrontPage() {
           if (saved && Array.isArray(saved.items)) {
             const restoredCart: CartItem[] = [];
             for (const item of saved.items) {
-              const prod = products.find((p) => p.id === item.productId);
+              const prod = resolveCartProduct(products, String(item.productId || ''));
               if (prod) {
                 restoredCart.push({
                   product: prod,
@@ -1856,11 +1984,11 @@ export default function StorefrontPage() {
   // A method is unavailable if any item in the cart has a blank or zero estimate for it.
   // Keep the customer's selected method unchanged; never silently switch to the other method.
   const cartHasSeaOnlyItems = useMemo(() => {
-    return cart.some((item) => getProductShippingFees(item.product).air <= 0);
+    return cart.some((item) => !isExtraLineId(item.product.id) && getProductShippingFees(item.product).air <= 0);
   }, [cart]);
 
   const cartHasAirOnlyItems = useMemo(() => {
-    return cart.some((item) => getProductShippingFees(item.product).sea <= 0);
+    return cart.some((item) => !isExtraLineId(item.product.id) && getProductShippingFees(item.product).sea <= 0);
   }, [cart]);
 
   const cartHasUnavailableSelectedMethod =
@@ -1901,6 +2029,25 @@ export default function StorefrontPage() {
     },
     []
   );
+
+  // Optional extras go in as their own cart lines; the customer chose how many of each
+  const addExtrasToCart = useCallback((parent: Product, picks: ExtraPicks) => {
+    const lines = getProductExtras(parent)
+      .filter((ex) => (picks[ex.id] || 0) > 0)
+      .map((ex) => ({ product: makeExtraProduct(parent, ex), qty: Math.floor(picks[ex.id]) }));
+    if (lines.length === 0) return;
+    setIsCartOpen(true);
+    setCart((prev) => {
+      let next = prev;
+      for (const { product, qty } of lines) {
+        const existing = next.find((it) => it.product.id === product.id);
+        next = existing
+          ? next.map((it) => (it.product.id === product.id ? { ...it, quantity: it.quantity + qty } : it))
+          : [...next, { product, quantity: qty, selectedColor: null, selectedSize: null, selectedImage: product.image_url }];
+      }
+      return next;
+    });
+  }, []);
 
   function handleAddBatchToCart(
     product: Product,
@@ -2018,6 +2165,9 @@ export default function StorefrontPage() {
       selectedImage: i.selectedImage || i.product.image_url || (i.product.images && i.product.images[0]) || null,
       estShippingAir: getProductShippingFees(i.product).air,
       estShippingSea: getProductShippingFees(i.product).sea,
+      ...(isExtraLineId(i.product.id)
+        ? { isExtra: true, extraOf: parseExtraLineId(i.product.id)?.productId || null }
+        : {}),
     }));
 
     const calculatedPieces = totalCartCount || itemsMapped.reduce((sum, item) => sum + (item.quantity || 1), 0);
@@ -2209,6 +2359,7 @@ export default function StorefrontPage() {
           productQtyInCart={productQtyMap.get(matrixProduct.id) || 0}
           onClose={() => setMatrixProduct(null)}
           onAddBatchToCart={(items) => handleAddBatchToCart(matrixProduct, items)}
+          onAddExtras={addExtrasToCart}
           onZoomImage={(url) => setZoomedImage(url)}
         />
       )}
@@ -2673,6 +2824,7 @@ decoding="async"
                   product={product}
                   categoryMap={categoryMap}
                   onAddToCart={addToCart}
+                  onAddExtras={addExtrasToCart}
                   onOpenMatrix={handleOpenMatrix}
                   onZoomImage={handleZoomImage}
                 />
@@ -2845,9 +2997,10 @@ decoding="async"
                 const unitPrice = getUnitPrice(item.product, lineTier, item.selectedSize) || 0;
                 const tierHint = getNextTierHint(item);
                 const fees = getProductShippingFees(item.product);
-                const unavailable = shippingMethod === 'air' ? !(fees.air > 0) : !(fees.sea > 0);
+                const isExtra = isExtraLineId(item.product.id);
+                const unavailable = !isExtra && (shippingMethod === 'air' ? !(fees.air > 0) : !(fees.sea > 0));
                 const bulkTag = lineTier !== 'retail' ? TIER_LABEL[lineTier] : null;
-                const meta = [item.selectedSize, item.selectedColor, bulkTag].filter(Boolean).join(' · ');
+                const meta = [isExtra ? 'Optional extra' : null, item.selectedSize, item.selectedColor, bulkTag].filter(Boolean).join(' · ');
                 return (
                 <div
                   key={idx}

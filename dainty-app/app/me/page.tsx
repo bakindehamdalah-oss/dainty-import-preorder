@@ -60,6 +60,7 @@ import {
   signInWithGoogle,
 } from '../../lib/wishlist';
 import MyWishlist from './MyWishlist';
+import { isExtraLineId } from '../../lib/productExtras';
 
 type OrderItem = {
   productId: string;
@@ -598,6 +599,7 @@ export default function MePage() {
                       <ShoppingBag className="h-3.5 w-3.5 text-[#fa9d26]" />
                       <span>Order Again</span>
                     </button>
+                    {!isExtraLineId(item.productId) && (
                     <button
                       type="button"
                       onClick={() => setActiveReviewItem({ orderId: order.id, item })}
@@ -613,6 +615,7 @@ export default function MePage() {
                       />
                       <span>{savedReview ? `${savedReview.rating}★ Reviewed` : 'Review Item'}</span>
                     </button>
+                    )}
                   </div>
                 )}
               </div>
