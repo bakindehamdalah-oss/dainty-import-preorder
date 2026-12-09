@@ -1528,6 +1528,7 @@ export default function StorefrontPage() {
   const [shippingMethod, setShippingMethod] = useState<'air' | 'sea'>('air');
   const [selectedCategory, setSelectedCategory] = useState<string>('all');
   const [focusProductId, setFocusProductId] = useState<string | null>(null);
+  const [focusFromInstagram, setFocusFromInstagram] = useState(false);
   const [isCategoriesOnlyView, setIsCategoriesOnlyView] = useState<boolean>(false);
 
   const selectedCategoryName = useMemo(() => {
@@ -1724,6 +1725,7 @@ export default function StorefrontPage() {
     const productParam = urlParams.get('product');
     if (productParam && products.some((p) => p.id === productParam)) {
       setFocusProductId(productParam);
+      setFocusFromInstagram(urlParams.get('from') === 'instagram');
     }
     const orderParam = urlParams.get('order') || urlParams.get('cart');
 
@@ -2800,7 +2802,7 @@ decoding="async"
           <>
             {focusProductId && filteredProducts.length === 1 && filteredProducts[0].id === focusProductId && (
               <div className="mb-3 flex items-center justify-between gap-2 rounded-xl border border-amber-200 bg-amber-50/70 px-3 py-2 text-xs">
-                <span className="font-semibold text-stone-700">Showing an item from your wishlist</span>
+                <span className="font-semibold text-stone-700">{focusFromInstagram ? 'Showing the item from our Instagram post' : 'Showing an item from your wishlist'}</span>
                 <button
                   type="button"
                   onClick={() => {
@@ -2808,6 +2810,7 @@ decoding="async"
                     if (typeof window !== 'undefined') {
                       const url = new URL(window.location.href);
                       url.searchParams.delete('product');
+                      url.searchParams.delete('from');
                       window.history.replaceState(null, '', url.toString());
                     }
                   }}
