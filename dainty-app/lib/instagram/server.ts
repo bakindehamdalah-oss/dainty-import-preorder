@@ -4,18 +4,20 @@ import { createHmac, createHash, createCipheriv, createDecipheriv, randomBytes, 
 import { createClient, SupabaseClient } from '@supabase/supabase-js';
 import { isAllowedAdminEmail } from '../adminAllowlist';
 
-export const IG_SCOPES = ['instagram_business_basic', 'instagram_business_content_publish'];
+// Instagram API with Unified Login (Facebook Login for Business + a login configuration).
+// Meta no longer offers "Instagram login" for newly created apps.
+export const IG_SCOPES = ['instagram_basic', 'instagram_content_publish'];
 
 // Meta hosts. The override variables exist only so the flow can be tested
 // against a local stand-in; leave them unset in production.
 const GRAPH_VERSION = process.env.INSTAGRAM_GRAPH_VERSION || 'v26.0';
-const GRAPH_HOST = process.env.INSTAGRAM_GRAPH_HOST_OVERRIDE || 'https://graph.instagram.com';
-const API_HOST = process.env.INSTAGRAM_API_HOST_OVERRIDE || 'https://api.instagram.com';
-const AUTH_HOST = process.env.INSTAGRAM_AUTH_HOST_OVERRIDE || 'https://www.instagram.com';
+const GRAPH_HOST = process.env.INSTAGRAM_GRAPH_HOST_OVERRIDE || 'https://graph.facebook.com';
+const AUTH_HOST = process.env.INSTAGRAM_AUTH_HOST_OVERRIDE || 'https://www.facebook.com';
 
 export type IgConfig = {
   appId: string;
   appSecret: string;
+  configId: string;
   redirectUri: string;
 };
 
@@ -35,6 +37,7 @@ export function getConfigStatus(request: Request): ConfigStatus {
   const missing: string[] = [];
   if (!process.env.INSTAGRAM_APP_ID) missing.push('INSTAGRAM_APP_ID');
   if (!process.env.INSTAGRAM_APP_SECRET) missing.push('INSTAGRAM_APP_SECRET');
+  if (!process.env.INSTAGRAM_CONFIG_ID) missing.push('INSTAGRAM_CONFIG_ID');
   return {
     configured: missing.length === 0,
     missing,
@@ -50,6 +53,7 @@ export function getConfig(request: Request): IgConfig {
   return {
     appId: process.env.INSTAGRAM_APP_ID as string,
     appSecret: process.env.INSTAGRAM_APP_SECRET as string,
+    configId: process.env.INSTAGRAM_CONFIG_ID as string,
     redirectUri: status.redirectUri,
   };
 }
@@ -146,14 +150,15 @@ export function verifyState(state: string, email: string, appSecret: string) {
 }
 
 export function buildAuthorizeUrl(cfg: IgConfig, state: string): string {
-  const u = new URL(`${AUTH_HOST}/oauth/authorize`);
+  // Unified Login: the login configuration (config_id) decides the permissions and assets requested.
+  const u = new URL(`${AUTH_HOST}/${GRAPH_VERSION}/dialog/oauth`);
   u.searchParams.set('client_id', cfg.appId);
+  u.searchParams.set('config_id', cfg.configId);
   u.searchParams.set('redirect_uri', cfg.redirectUri);
   u.searchParams.set('response_type', 'code');
-  u.searchParams.set('scope', IG_SCOPES.join(','));
+  u.searchParams.set('override_default_response_type', 'true');
+  u.searchParams.set('prompt', 'login');
   u.searchParams.set('state', state);
-  u.searchParams.set('enable_fb_login', '0');
-  u.searchParams.set('force_authentication', '1');
   return u.toString();
 }
 
@@ -189,46 +194,70 @@ async function readMeta<T>(res: Response, step: string): Promise<T> {
 }
 
 export async function exchangeCode(cfg: IgConfig, code: string) {
-  const form = new URLSearchParams({
-    client_id: cfg.appId,
-    client_secret: cfg.appSecret,
-    grant_type: 'authorization_code',
-    redirect_uri: cfg.redirectUri,
-    code: code.replace(/#_$/, ''),
-  });
-  const res = await fetch(`${API_HOST}/oauth/access_token`, { method: 'POST', body: form, cache: 'no-store' });
-  const body = await readMeta<{ access_token?: string; user_id?: number | string; permissions?: string | string[]; data?: { access_token: string; user_id: string; permissions: string }[] }>(res, 'sign-in');
-  const row = body.data?.[0] || body;
-  if (!row?.access_token) throw new MetaError('Instagram sign-in failed: no access token was returned.', 502);
-  const permissions = Array.isArray(row.permissions) ? row.permissions : String(row.permissions || '').split(',').map((s) => s.trim()).filter(Boolean);
-  return { shortToken: row.access_token as string, userId: String(row.user_id || ''), permissions };
-}
-
-export async function exchangeLongLived(cfg: IgConfig, shortToken: string) {
-  const u = new URL(`${GRAPH_HOST}/access_token`);
-  u.searchParams.set('grant_type', 'ig_exchange_token');
+  const u = new URL(`${GRAPH_HOST}/${GRAPH_VERSION}/oauth/access_token`);
+  u.searchParams.set('client_id', cfg.appId);
   u.searchParams.set('client_secret', cfg.appSecret);
-  u.searchParams.set('access_token', shortToken);
+  u.searchParams.set('redirect_uri', cfg.redirectUri);
+  u.searchParams.set('code', code.replace(/#_=?_?$/, ''));
   const res = await fetch(u, { cache: 'no-store' });
-  const body = await readMeta<{ access_token: string; expires_in?: number }>(res, 'long-lived token');
-  return { token: body.access_token, expiresAt: body.expires_in ? new Date(Date.now() + body.expires_in * 1000).toISOString() : null };
+  const body = await readMeta<{ access_token?: string; expires_in?: number }>(res, 'sign-in');
+  if (!body?.access_token) throw new MetaError('Instagram sign-in failed: no access token was returned.', 502);
+  const expiresIn = typeof body.expires_in === 'number' && Number.isFinite(body.expires_in) && body.expires_in > 0 ? body.expires_in : null;
+  return { token: body.access_token, expiresAt: expiresIn ? new Date(Date.now() + expiresIn * 1000).toISOString() : null };
 }
 
-export async function refreshLongLived(token: string) {
-  const u = new URL(`${GRAPH_HOST}/refresh_access_token`);
-  u.searchParams.set('grant_type', 'ig_refresh_token');
-  u.searchParams.set('access_token', token);
-  const res = await fetch(u, { cache: 'no-store' });
-  const body = await readMeta<{ access_token: string; expires_in?: number }>(res, 'token refresh');
-  return { token: body.access_token, expiresAt: body.expires_in ? new Date(Date.now() + body.expires_in * 1000).toISOString() : null };
+/** Permissions the person actually granted. Empty when Meta does not report them. */
+export async function fetchGrantedPermissions(token: string): Promise<string[]> {
+  try {
+    const r = await graphGet<{ data?: { permission: string; status?: string }[] }>('me/permissions', token, {}, 'permission check');
+    return (r.data || []).filter((p) => p.status === 'granted').map((p) => p.permission);
+  } catch {
+    return [];
+  }
 }
 
-export async function fetchProfile(token: string) {
-  const u = new URL(`${GRAPH_HOST}/${GRAPH_VERSION}/me`);
-  u.searchParams.set('fields', 'user_id,username,account_type,profile_picture_url');
-  u.searchParams.set('access_token', token);
-  const res = await fetch(u, { cache: 'no-store' });
-  return readMeta<{ id: string; user_id?: string; username?: string; account_type?: string; profile_picture_url?: string }>(res, 'profile lookup');
+type IgAccount = { id: string; username?: string };
+
+/** Instagram professional accounts shared during sign-in. */
+export async function listSharedAccounts(token: string): Promise<IgAccount[]> {
+  const found = new Map<string, IgAccount>();
+  let after: string | undefined;
+  for (let page = 0; page < 20; page++) {
+    const params: Record<string, string> = { fields: 'id,username' };
+    if (after) params.after = after;
+    let r: { data?: { id: string | number; username?: string }[]; paging?: { cursors?: { after?: string } } };
+    try {
+      r = await graphGet('me/assigned_instagram_accounts', token, params, 'account lookup');
+    } catch {
+      break;
+    }
+    const data = Array.isArray(r.data) ? r.data : [];
+    for (const a of data) if (a?.id != null) found.set(String(a.id), { id: String(a.id), username: a.username });
+    const next = r.paging?.cursors?.after;
+    if (!data.length || !next || next === after) break;
+    after = next;
+  }
+  if (found.size === 0) {
+    // Fallback for accounts linked through a Facebook Page.
+    try {
+      const r = await graphGet<{ data?: { instagram_business_account?: { id: string; username?: string } }[] }>(
+        'me/accounts', token, { fields: 'instagram_business_account{id,username}' }, 'account lookup',
+      );
+      for (const p of r.data || []) {
+        const a = p.instagram_business_account;
+        if (a?.id) found.set(String(a.id), { id: String(a.id), username: a.username });
+      }
+    } catch {
+      // No Page-linked accounts.
+    }
+  }
+  return [...found.values()];
+}
+
+export async function fetchProfile(igUserId: string, token: string) {
+  return graphGet<{ id: string; username?: string; name?: string; profile_picture_url?: string }>(
+    igUserId, token, { fields: 'id,username,name,profile_picture_url' }, 'profile lookup',
+  );
 }
 
 async function graphPost<T>(path: string, token: string, params: Record<string, string>, step: string): Promise<T> {
@@ -290,29 +319,13 @@ export async function loadConnection(db: SupabaseClient): Promise<ConnectionRow 
   return (data as ConnectionRow) || null;
 }
 
-/** Returns a usable token, refreshing the 60-day token when it is close to expiry. */
+/** Returns the stored token. Unified Login tokens are not refreshed; reconnect when one expires. */
 export async function getUsableToken(db: SupabaseClient, conn: ConnectionRow): Promise<string> {
-  let token = decryptToken(conn.token_ciphertext);
+  void db;
+  const token = decryptToken(conn.token_ciphertext);
   const expiresAt = conn.token_expires_at ? new Date(conn.token_expires_at).getTime() : null;
   if (expiresAt !== null && expiresAt <= Date.now()) {
     throw new HttpError(401, 'The Instagram login has expired. Please reconnect Instagram.');
-  }
-  const refreshedAgo = Date.now() - new Date(conn.token_refreshed_at).getTime();
-  const nearExpiry = expiresAt !== null && expiresAt - Date.now() < 10 * 24 * 60 * 60 * 1000;
-  // Meta only refreshes tokens that are at least 24 hours old.
-  if (nearExpiry && refreshedAgo > 24 * 60 * 60 * 1000) {
-    try {
-      const r = await refreshLongLived(token);
-      token = r.token;
-      await db.from('instagram_connection').update({
-        token_ciphertext: encryptToken(r.token),
-        token_expires_at: r.expiresAt,
-        token_refreshed_at: new Date().toISOString(),
-        updated_at: new Date().toISOString(),
-      }).eq('id', 1);
-    } catch {
-      // Keep using the current token until it actually expires.
-    }
   }
   return token;
 }

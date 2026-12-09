@@ -532,7 +532,7 @@ export default function SocialPublishing({
                     <p className={`text-xs ${status.connection.expired ? 'text-red-600' : 'text-stone-500'}`}>
                       {status.connection.expired
                         ? 'Login expired. Reconnect to keep publishing.'
-                        : `Connected ${fmtDate(status.connection.connectedAt)}${status.connection.tokenExpiresAt ? ` · renews automatically, login valid until ${fmtDate(status.connection.tokenExpiresAt)}` : ''}`}
+                        : `Connected ${fmtDate(status.connection.connectedAt)}${status.connection.tokenExpiresAt ? ` · login valid until ${fmtDate(status.connection.tokenExpiresAt)}` : ''}`}
                     </p>
                   </>
                 ) : (
@@ -565,7 +565,7 @@ export default function SocialPublishing({
                     <li key={m}>Add <code className="rounded bg-white px-1">{m}</code> to Vercel → Settings → Environment Variables (server only, not NEXT_PUBLIC), then redeploy.</li>
                   ))}
                   {!status.config.configured && (
-                    <li>In your Meta app (Instagram → API setup with Instagram login), add this OAuth redirect URI: <code className="break-all rounded bg-white px-1">{status.config.redirectUri}</code></li>
+                    <li>In your Meta app (Use cases → Manage messaging &amp; content on Instagram → API setup with Unified login), create a login configuration and add this redirect URI: <code className="break-all rounded bg-white px-1">{status.config.redirectUri}</code>. Use the Meta App ID and App secret (App settings → Basic) and the configuration ID.</li>
                   )}
                 </ul>
                 <p className="mt-2">You can still create, preview and save carousels now.</p>
