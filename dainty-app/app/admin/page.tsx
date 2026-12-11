@@ -10,6 +10,7 @@ import SocialPublishing from './SocialPublishing';
 import ProductPricingExtras from './ProductPricingExtras';
 import ProductAddOns from './ProductAddOns';
 import ProductSizeChart from './ProductSizeChart';
+import { buildMaterialMetaTag, getMaterial, MAX_MATERIAL_LENGTH } from '../../lib/productMaterial';
 import { buildSizeChartMetaTag, emptySizeChartDraft, getSizeChart, hasSizeChartDraft, SizeChartDraft, sizeChartToDraft } from '../../lib/sizeChart';
 import { buildExtrasMetaTag, ExtraDraft, extrasToDrafts, getProductExtras, incompleteExtra } from '../../lib/productExtras';
 import { buildPricingMetaTags, getCartonPricing, getSizePrices, isBulkOnly, SizePriceMap } from '../../lib/productPricing';
@@ -83,6 +84,7 @@ type EditProductState = {
   cartonMoq: string;
   extras: ExtraDraft[];
   sizeChart: SizeChartDraft;
+  material: string;
 };
 
 type EditCategoryState = {
@@ -157,6 +159,7 @@ type DraftPhotoItem = {
   cartonMoq?: string;
   extras?: ExtraDraft[];
   sizeChart?: SizeChartDraft;
+  material?: string;
 };
 
 
@@ -412,6 +415,7 @@ export default function AdminPage() {
   const [sharedBulkOnly, setSharedBulkOnly] = useState(false);
   const [sharedExtras, setSharedExtras] = useState<ExtraDraft[]>([]);
   const [sharedSizeChart, setSharedSizeChart] = useState<SizeChartDraft>(emptySizeChartDraft());
+  const [sharedMaterial, setSharedMaterial] = useState('');
   const [sharedSizePrices, setSharedSizePrices] = useState<SizePriceMap>({});
   const [sharedCartonPrice, setSharedCartonPrice] = useState('');
   const [sharedCartonMoq, setSharedCartonMoq] = useState('');
@@ -1121,6 +1125,13 @@ export default function AdminPage() {
     }
   }
 
+  function handleSharedMaterialChange(val: string) {
+    setSharedMaterial(val);
+    if (sameForAll) {
+      setDraftItems((prev) => prev.map((item) => ({ ...item, material: val })));
+    }
+  }
+
   function handleSharedSizeChartChange(val: SizeChartDraft) {
     setSharedSizeChart(val);
     if (sameForAll) {
@@ -1184,6 +1195,7 @@ export default function AdminPage() {
       cartonMoq: sharedCartonMoq.trim() !== '' ? sharedCartonMoq : item.cartonMoq,
       extras: sharedExtras.length > 0 ? sharedExtras : item.extras,
       sizeChart: hasSizeChartDraft(sharedSizeChart) ? sharedSizeChart : item.sizeChart,
+      material: sharedMaterial.trim() !== '' ? sharedMaterial : item.material,
     }));
   }
 
@@ -1311,6 +1323,7 @@ export default function AdminPage() {
           cartonMoq: sameForAll ? sharedCartonMoq : '',
           extras: sameForAll ? sharedExtras : [],
           sizeChart: sameForAll ? sharedSizeChart : emptySizeChartDraft(),
+          material: sameForAll ? sharedMaterial : '',
         };
 
         setDraftItems((prev) => [...prev, newItem]);
@@ -1343,6 +1356,7 @@ export default function AdminPage() {
           cartonMoq: sameForAll ? sharedCartonMoq : '',
           extras: sameForAll ? sharedExtras : [],
           sizeChart: sameForAll ? sharedSizeChart : emptySizeChartDraft(),
+          material: sameForAll ? sharedMaterial : '',
         };
       });
 
@@ -1650,6 +1664,8 @@ export default function AdminPage() {
       if (extrasTag) descText = `${descText}\n${extrasTag}`;
       const chartTag = buildSizeChartMetaTag(item.sizeChart);
       if (chartTag) descText = `${descText}\n${chartTag}`;
+      const materialTag = buildMaterialMetaTag(item.material);
+      if (materialTag) descText = `${descText}\n${materialTag}`;
 
       return {
         name: cleanName,
@@ -1766,6 +1782,7 @@ export default function AdminPage() {
       cartonMoq: carton ? String(carton.moq) : '',
       extras: extrasToDrafts(getProductExtras(p)),
       sizeChart: sizeChartToDraft(getSizeChart(p)),
+      material: getMaterial(p),
     });
   }
 
@@ -1843,6 +1860,8 @@ export default function AdminPage() {
     if (extrasTag) descText = `${descText}\n${extrasTag}`;
     const chartTag = buildSizeChartMetaTag(editingProduct.sizeChart);
     if (chartTag) descText = `${descText}\n${chartTag}`;
+    const materialTag = buildMaterialMetaTag(editingProduct.material);
+    if (materialTag) descText = `${descText}\n${materialTag}`;
 
     const payload: Record<string, unknown> = {
       name: cleanName,
@@ -2739,6 +2758,19 @@ export default function AdminPage() {
 
                 {/* Optional size chart (shared by all) */}
                 <ProductSizeChart compact chart={sharedSizeChart} sizes={sharedSize} onChange={handleSharedSizeChartChange} />
+
+                {/* Optional material used */}
+                <div className="space-y-1">
+                  <label className="text-[11px] font-bold text-stone-700">Material used <span className="font-normal text-stone-400">(optional)</span></label>
+                  <input
+                    type="text"
+                    maxLength={MAX_MATERIAL_LENGTH}
+                    value={sharedMaterial}
+                    onChange={(e) => handleSharedMaterialChange(e.target.value)}
+                    placeholder="e.g. Stainless steel, 100% cotton, PU leather"
+                    className="w-full rounded-lg border border-stone-300 bg-white px-3 py-2 text-xs focus:border-stone-900 focus:outline-hidden"
+                  />
+                </div>
               </div>
             )}
           </div>
@@ -2956,6 +2988,19 @@ export default function AdminPage() {
 
                     {/* Optional size chart */}
                     <ProductSizeChart compact chart={item.sizeChart || emptySizeChartDraft()} sizes={item.size} onChange={(v) => updateDraftItem(item.tempId, 'sizeChart', v)} />
+
+                    {/* Optional material used */}
+                    <div className="space-y-1">
+                      <label className="text-[11px] font-bold text-stone-700">Material used <span className="font-normal text-stone-400">(optional)</span></label>
+                      <input
+                        type="text"
+                        maxLength={MAX_MATERIAL_LENGTH}
+                        value={item.material || ''}
+                        onChange={(e) => updateDraftItem(item.tempId, 'material', e.target.value)}
+                        placeholder="e.g. Stainless steel, 100% cotton, PU leather"
+                        className="w-full rounded-lg border border-stone-300 bg-white px-3 py-2 text-xs focus:border-stone-900 focus:outline-hidden"
+                      />
+                    </div>
 
                     {/* Photo Gallery with multi-picture display, thumbnails, set main photo, and + Add More Photos */}
                     <div className="rounded-xl border border-stone-200 bg-stone-50/70 p-3 space-y-2">
@@ -4643,6 +4688,19 @@ export default function AdminPage() {
 
                 {/* Optional size chart */}
                 <ProductSizeChart chart={editingProduct.sizeChart} sizes={editingProduct.size} onChange={(v) => setEditingProduct({ ...editingProduct, sizeChart: v })} />
+
+                {/* Optional material used */}
+                <div className="space-y-1">
+                  <label className="text-xs font-bold text-stone-700">Material used <span className="font-normal text-stone-400">(optional)</span></label>
+                  <input
+                    type="text"
+                    maxLength={MAX_MATERIAL_LENGTH}
+                    value={editingProduct.material}
+                    onChange={(e) => setEditingProduct({ ...editingProduct, material: e.target.value })}
+                    placeholder="e.g. Stainless steel, 100% cotton, PU leather"
+                    className="w-full rounded-lg border border-stone-300 bg-white px-3 py-2 text-xs focus:border-stone-900 focus:outline-hidden"
+                  />
+                </div>
 
                 {/* Description / Notes */}
                 <div className="space-y-1">

@@ -37,6 +37,7 @@ import {
 import { shopThumbProps } from '../lib/shopImage';
 import WishlistHeart from './components/WishlistHeart';
 import SizeChartButton from './components/SizeChartButton';
+import { getMaterial } from '../lib/productMaterial';
 import {
   getCartonPricing,
   getPriceRange,
@@ -629,6 +630,9 @@ function MatrixOrderModal({
           </div>
           <PriceLadder product={product} category={category} activeTier={tier} />
           <SizeChartButton product={product} productName={productTitle} />
+          {getMaterial(product) && (
+            <p className="text-[11px] text-stone-700"><span className="text-stone-500">Material:</span> <strong className="font-semibold text-stone-900">{getMaterial(product)}</strong></p>
+          )}
         </div>
 
         {/* Color Tabs if colors exist */}
@@ -1463,6 +1467,14 @@ decoding="async"
           <div>
             <SizeChartButton product={product} productName={product.name || product.title || undefined} className="mt-1.5" />
           </div>
+
+          {/* Optional material used */}
+          {getMaterial(product) && (
+            <div className="mt-2 inline-flex max-w-full items-center gap-1 rounded-md bg-stone-100 px-2 py-0.5 text-[10px] sm:text-xs font-medium text-stone-800 border border-stone-200">
+              <span className="text-stone-500 shrink-0">Material:</span>
+              <span className="font-bold text-stone-900 truncate">{getMaterial(product)}</span>
+            </div>
+          )}
 
           {/* Color chips only if colors exist */}
           {allColors.length > 0 && (
