@@ -9,6 +9,8 @@ import AdminWishlists from './AdminWishlists';
 import SocialPublishing from './SocialPublishing';
 import ProductPricingExtras from './ProductPricingExtras';
 import ProductAddOns from './ProductAddOns';
+import ProductSizeChart from './ProductSizeChart';
+import { buildSizeChartMetaTag, emptySizeChartDraft, getSizeChart, hasSizeChartDraft, SizeChartDraft, sizeChartToDraft } from '../../lib/sizeChart';
 import { buildExtrasMetaTag, ExtraDraft, extrasToDrafts, getProductExtras, incompleteExtra } from '../../lib/productExtras';
 import { buildPricingMetaTags, getCartonPricing, getSizePrices, isBulkOnly, SizePriceMap } from '../../lib/productPricing';
 import { compressImageFiles } from '../../lib/imageCompressor';
@@ -80,6 +82,7 @@ type EditProductState = {
   cartonPrice: string;
   cartonMoq: string;
   extras: ExtraDraft[];
+  sizeChart: SizeChartDraft;
 };
 
 type EditCategoryState = {
@@ -153,6 +156,7 @@ type DraftPhotoItem = {
   cartonPrice?: string;
   cartonMoq?: string;
   extras?: ExtraDraft[];
+  sizeChart?: SizeChartDraft;
 };
 
 
@@ -407,6 +411,7 @@ export default function AdminPage() {
   const [sharedDescription, setSharedDescription] = useState('');
   const [sharedBulkOnly, setSharedBulkOnly] = useState(false);
   const [sharedExtras, setSharedExtras] = useState<ExtraDraft[]>([]);
+  const [sharedSizeChart, setSharedSizeChart] = useState<SizeChartDraft>(emptySizeChartDraft());
   const [sharedSizePrices, setSharedSizePrices] = useState<SizePriceMap>({});
   const [sharedCartonPrice, setSharedCartonPrice] = useState('');
   const [sharedCartonMoq, setSharedCartonMoq] = useState('');
@@ -1116,6 +1121,13 @@ export default function AdminPage() {
     }
   }
 
+  function handleSharedSizeChartChange(val: SizeChartDraft) {
+    setSharedSizeChart(val);
+    if (sameForAll) {
+      setDraftItems((prev) => prev.map((item) => ({ ...item, sizeChart: val })));
+    }
+  }
+
   function handleSharedExtrasChange(val: ExtraDraft[]) {
     setSharedExtras(val);
     if (sameForAll) {
@@ -1171,6 +1183,7 @@ export default function AdminPage() {
       cartonPrice: sharedCartonPrice.trim() !== '' ? sharedCartonPrice : item.cartonPrice,
       cartonMoq: sharedCartonMoq.trim() !== '' ? sharedCartonMoq : item.cartonMoq,
       extras: sharedExtras.length > 0 ? sharedExtras : item.extras,
+      sizeChart: hasSizeChartDraft(sharedSizeChart) ? sharedSizeChart : item.sizeChart,
     }));
   }
 
@@ -1297,6 +1310,7 @@ export default function AdminPage() {
           cartonPrice: sameForAll ? sharedCartonPrice : '',
           cartonMoq: sameForAll ? sharedCartonMoq : '',
           extras: sameForAll ? sharedExtras : [],
+          sizeChart: sameForAll ? sharedSizeChart : emptySizeChartDraft(),
         };
 
         setDraftItems((prev) => [...prev, newItem]);
@@ -1328,6 +1342,7 @@ export default function AdminPage() {
           cartonPrice: sameForAll ? sharedCartonPrice : '',
           cartonMoq: sameForAll ? sharedCartonMoq : '',
           extras: sameForAll ? sharedExtras : [],
+          sizeChart: sameForAll ? sharedSizeChart : emptySizeChartDraft(),
         };
       });
 
@@ -1633,6 +1648,8 @@ export default function AdminPage() {
       if (pricingTags) descText = `${descText}\n${pricingTags}`;
       const extrasTag = buildExtrasMetaTag(item.extras);
       if (extrasTag) descText = `${descText}\n${extrasTag}`;
+      const chartTag = buildSizeChartMetaTag(item.sizeChart);
+      if (chartTag) descText = `${descText}\n${chartTag}`;
 
       return {
         name: cleanName,
@@ -1748,6 +1765,7 @@ export default function AdminPage() {
       cartonPrice: carton ? String(carton.price) : '',
       cartonMoq: carton ? String(carton.moq) : '',
       extras: extrasToDrafts(getProductExtras(p)),
+      sizeChart: sizeChartToDraft(getSizeChart(p)),
     });
   }
 
@@ -1823,6 +1841,8 @@ export default function AdminPage() {
     if (pricingTags) descText = `${descText}\n${pricingTags}`;
     const extrasTag = buildExtrasMetaTag(editingProduct.extras);
     if (extrasTag) descText = `${descText}\n${extrasTag}`;
+    const chartTag = buildSizeChartMetaTag(editingProduct.sizeChart);
+    if (chartTag) descText = `${descText}\n${chartTag}`;
 
     const payload: Record<string, unknown> = {
       name: cleanName,
@@ -2716,6 +2736,9 @@ export default function AdminPage() {
 
                 {/* Optional extras customers can add (shared by all) */}
                 <ProductAddOns compact extras={sharedExtras} onChange={handleSharedExtrasChange} />
+
+                {/* Optional size chart (shared by all) */}
+                <ProductSizeChart compact chart={sharedSizeChart} sizes={sharedSize} onChange={handleSharedSizeChartChange} />
               </div>
             )}
           </div>
@@ -2930,6 +2953,9 @@ export default function AdminPage() {
 
                     {/* Optional extras customers can add */}
                     <ProductAddOns compact extras={item.extras || []} onChange={(v) => updateDraftItem(item.tempId, 'extras', v)} />
+
+                    {/* Optional size chart */}
+                    <ProductSizeChart compact chart={item.sizeChart || emptySizeChartDraft()} sizes={item.size} onChange={(v) => updateDraftItem(item.tempId, 'sizeChart', v)} />
 
                     {/* Photo Gallery with multi-picture display, thumbnails, set main photo, and + Add More Photos */}
                     <div className="rounded-xl border border-stone-200 bg-stone-50/70 p-3 space-y-2">
@@ -4614,6 +4640,9 @@ export default function AdminPage() {
 
                 {/* Optional extras customers can add */}
                 <ProductAddOns extras={editingProduct.extras} onChange={(v) => setEditingProduct({ ...editingProduct, extras: v })} />
+
+                {/* Optional size chart */}
+                <ProductSizeChart chart={editingProduct.sizeChart} sizes={editingProduct.size} onChange={(v) => setEditingProduct({ ...editingProduct, sizeChart: v })} />
 
                 {/* Description / Notes */}
                 <div className="space-y-1">

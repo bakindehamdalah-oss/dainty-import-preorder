@@ -36,6 +36,7 @@ import {
 } from 'lucide-react';
 import { shopThumbProps } from '../lib/shopImage';
 import WishlistHeart from './components/WishlistHeart';
+import SizeChartButton from './components/SizeChartButton';
 import {
   getCartonPricing,
   getPriceRange,
@@ -627,6 +628,7 @@ function MatrixOrderModal({
             </div>
           </div>
           <PriceLadder product={product} category={category} activeTier={tier} />
+          <SizeChartButton product={product} productName={productTitle} />
         </div>
 
         {/* Color Tabs if colors exist */}
@@ -1456,6 +1458,11 @@ decoding="async"
               <span className="font-bold text-stone-900">{product.size}</span>
             </div>
           ) : null}
+
+          {/* Optional size chart */}
+          <div>
+            <SizeChartButton product={product} productName={product.name || product.title || undefined} className="mt-1.5" />
+          </div>
 
           {/* Color chips only if colors exist */}
           {allColors.length > 0 && (
