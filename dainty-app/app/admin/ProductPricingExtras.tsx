@@ -131,6 +131,10 @@ export default function ProductPricingExtras({
             <span className="font-bold text-stone-800">Price per size (optional)</span>
             <span className="text-[10px] text-stone-400">Leave blank to use the main price</span>
           </div>
+          <p className="mt-1 text-[10px] text-stone-500">
+            When sizes have their own prices, the Wholesale MOQ{moqNum > 1 ? ` (${moqNum} pcs)` : ''}
+            {hasCarton ? ` and Carton MOQ (${cartonMoqNum} pcs)` : ''} count each size separately.
+          </p>
           <div className="mt-1.5 space-y-1.5">
             <div className={`grid ${cols} gap-1.5 text-[10px] font-semibold text-stone-500`}>
               <span>Size</span>

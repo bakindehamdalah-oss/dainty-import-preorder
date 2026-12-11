@@ -40,10 +40,12 @@ import {
   getCartonPricing,
   getPriceRange,
   getUnitPrice,
+  hasPerSizeMoq,
   hasWholesaleTier,
   isBulkOnly,
   PriceTier,
   resolvePriceTier,
+  sizeKey,
   startingTier,
   TIER_LABEL,
 } from '../lib/productPricing';
@@ -277,16 +279,20 @@ function PriceLadder({
   const moq = getProductWholesaleMOQ(product, category);
   const scope = getProductMOQScope(product, category);
   const carton = getCartonPricing(product);
+  // Sizes with their own prices each need their own MOQ
+  const perSize = hasPerSizeMoq(product);
   const rows: { tier: PriceTier; price: number; note: string }[] = [];
   if (!bulkOnly) rows.push({ tier: 'retail', price: getUnitPrice(product, 'retail', size), note: '1 pc+' });
   if (hasWholesaleTier(product, moq)) {
     rows.push({
       tier: 'wholesale',
       price: getUnitPrice(product, 'wholesale', size),
-      note: scope === 'category' ? `MOQ ${moq} pcs (mix${category?.name ? ` in ${category.name}` : ''})` : `MOQ ${moq} pcs`,
+      note: scope === 'category'
+        ? `MOQ ${moq} pcs (mix${category?.name ? ` in ${category.name}` : ''})`
+        : `MOQ ${moq} pcs${perSize ? ' per size' : ''}`,
     });
   }
-  if (carton) rows.push({ tier: 'carton', price: getUnitPrice(product, 'carton', size), note: `MOQ ${carton.moq} pcs` });
+  if (carton) rows.push({ tier: 'carton', price: getUnitPrice(product, 'carton', size), note: `MOQ ${carton.moq} pcs${perSize ? ' per size' : ''}` });
   if (rows.length < 2 && !bulkOnly) return null;
 
   return (
@@ -314,10 +320,12 @@ function tierForCartLine(item: CartItem, items: CartItem[], categoryMap: Map<str
   const moq = getProductWholesaleMOQ(item.product, cat);
   const scope = getProductMOQScope(item.product, cat);
   const catId = item.product.category_id || 'uncategorized';
+  const perSize = hasPerSizeMoq(item.product);
+  const lineSize = sizeKey(item.selectedSize);
   let itemQty = 0;
   let catQty = 0;
   for (const it of items) {
-    if (it.product.id === item.product.id) itemQty += it.quantity;
+    if (it.product.id === item.product.id && (!perSize || sizeKey(it.selectedSize) === lineSize)) itemQty += it.quantity;
     if ((it.product.category_id || 'uncategorized') === catId) catQty += it.quantity;
   }
   return resolvePriceTier(item.product, { itemQty, wholesaleQty: scope === 'category' ? catQty : itemQty, wholesaleMoq: moq });
@@ -329,6 +337,7 @@ function MatrixOrderModal({
   category,
   categoryQtyInCart = 0,
   productQtyInCart = 0,
+  sizeQtyInCart = {},
   onClose,
   onAddBatchToCart,
   onAddExtras,
@@ -338,6 +347,8 @@ function MatrixOrderModal({
   category?: Category | null;
   categoryQtyInCart?: number;
   productQtyInCart?: number;
+  /** Pieces of this product already in the cart, per size (normalised size key) */
+  sizeQtyInCart?: Record<string, number>;
   onClose: () => void;
   onAddBatchToCart: (
     items: { color: string | null; size: string | null; quantity: number }[]
@@ -476,21 +487,48 @@ function MatrixOrderModal({
   // Price level these pieces get, counting what is already in the cart
   const tier = resolvePriceTier(product, { itemQty: itemTotalWithCart, wholesaleQty, wholesaleMoq: moq });
 
+  // Sizes with their own prices reach their Wholesale / Carton MOQ on their own (pieces of that size only)
+  const perSize = hasPerSizeMoq(product);
+  const sizeTotalWithCart = useCallback(
+    (size: string | null): number => {
+      const k = sizeKey(size);
+      let sum = sizeQtyInCart[k] || 0;
+      for (const [key, qty] of Object.entries(quantities)) {
+        if (qty && sizeKey(key.split(':::')[1] || null) === k) sum += qty;
+      }
+      return sum;
+    },
+    [quantities, sizeQtyInCart]
+  );
+  const tierForSize = useCallback(
+    (size: string | null): PriceTier => {
+      if (!perSize) return tier;
+      const sizeQty = sizeTotalWithCart(size);
+      return resolvePriceTier(product, {
+        itemQty: sizeQty,
+        wholesaleQty: moqScope === 'category' ? totalTowardsCategory : sizeQty,
+        wholesaleMoq: moq,
+      });
+    },
+    [perSize, tier, sizeTotalWithCart, product, moqScope, totalTowardsCategory, moq]
+  );
+
   // Subtotal respects optional per-size prices
   const selectedSubtotal = useMemo(() => {
     let sum = 0;
     for (const [key, qty] of Object.entries(quantities)) {
       if (!qty) continue;
       const s = key.split(':::')[1] || null;
-      sum += qty * getUnitPrice(product, tier, s);
+      sum += qty * getUnitPrice(product, tierForSize(s), s);
     }
     return sum;
-  }, [quantities, product, tier]);
+  }, [quantities, product, tierForSize]);
   const priceRange = getPriceRange(product, tier, sizes);
 
   // Progress toward the next price level (or the bulk-only minimum)
   let goal: { label: string; target: number; current: number } | null = null;
-  if (tier === 'retail' && wholesaleAvailable) goal = { label: 'Wholesale price', target: moq, current: wholesaleQty };
+  if (perSize && moqScope === 'item') goal = null; // each size shows its own progress in its row
+  else if (tier === 'retail' && wholesaleAvailable) goal = { label: 'Wholesale price', target: moq, current: wholesaleQty };
   else if (bulkOnly && wholesaleQty < moq) goal = { label: 'minimum order', target: moq, current: wholesaleQty };
   else if (carton && tier !== 'carton') goal = { label: 'Carton/Bulk price', target: carton.moq, current: itemTotalWithCart };
   const progressPercent = goal ? Math.min(100, Math.round((goal.current / Math.max(1, goal.target)) * 100)) : 100;
@@ -668,8 +706,21 @@ function MatrixOrderModal({
             {displayedColors.map((color) => {
               return displayedSizes.map((size) => {
                 const qty = getQty(color, size);
-                const unitPrice = getUnitPrice(product, tier, size);
+                const rowTier = tierForSize(size);
+                const unitPrice = getUnitPrice(product, rowTier, size);
                 const rowTotal = qty * unitPrice;
+                // Per-size MOQ: how many more of this size for the next price
+                let rowHint: string | null = null;
+                if (perSize && size) {
+                  const have = sizeTotalWithCart(size);
+                  if (rowTier === 'retail' && wholesaleAvailable && moqScope === 'item' && have < moq) {
+                    rowHint = `${moq - have} more of this size for Wholesale ₦${getUnitPrice(product, 'wholesale', size).toLocaleString()}`;
+                  } else if (bulkOnly && moqScope === 'item' && have < moq) {
+                    rowHint = `Minimum ${moq} pcs of this size`;
+                  } else if (carton && rowTier !== 'carton' && have < carton.moq) {
+                    rowHint = `${carton.moq - have} more of this size for Carton/Bulk ₦${getUnitPrice(product, 'carton', size).toLocaleString()}`;
+                  }
+                }
 
                 return (
                   <div
@@ -707,8 +758,12 @@ function MatrixOrderModal({
                           {/* Price Tag */}
                           <span className="text-xs text-stone-500 font-medium">
                             ₦{unitPrice.toLocaleString()}/pc
+                            {perSize && rowTier !== 'retail' && (
+                              <span className="ml-1 font-bold text-[#b86200]">{TIER_LABEL[rowTier]}</span>
+                            )}
                           </span>
                         </div>
+                        {rowHint && <p className="mt-1 text-[10px] font-medium text-amber-700">{rowHint}</p>}
                       </div>
 
                       {/* Right: Quantity Stepper & Total */}
@@ -775,7 +830,9 @@ function MatrixOrderModal({
               <span className={`text-[11px] font-bold ${goal ? 'text-[#d97706]' : 'text-emerald-700'}`}>
                 {goal
                   ? `Need ${Math.max(0, goal.target - goal.current)} more pcs for ${goal.label} (${goal.target} pcs${moqScope === 'category' && goal.label !== 'Carton/Bulk price' ? ' in category' : ''})`
-                  : `${TIER_LABEL[tier]} price applied`}
+                  : perSize && moqScope === 'item'
+                    ? `Wholesale MOQ ${moq} pcs per size`
+                    : `${TIER_LABEL[tier]} price applied`}
               </span>
             </div>
             <div className="h-2 w-full overflow-hidden rounded-full bg-stone-200">
@@ -1947,18 +2004,37 @@ export default function StorefrontPage() {
     return map;
   }, [cart]);
 
+  // Pieces of each product in the cart per size (used when sizes have their own prices and MOQs)
+  const productSizeQtyMap = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const item of cart) {
+      const k = `${item.product.id}:::${sizeKey(item.selectedSize)}`;
+      map.set(k, (map.get(k) || 0) + item.quantity);
+    }
+    return map;
+  }, [cart]);
+
+  // Pieces counted toward this line's own MOQs: its size only when sizes have their own prices
+  const lineItemQty = useCallback(
+    (item: CartItem): number =>
+      hasPerSizeMoq(item.product)
+        ? productSizeQtyMap.get(`${item.product.id}:::${sizeKey(item.selectedSize)}`) || 0
+        : productQtyMap.get(item.product.id) || 0,
+    [productQtyMap, productSizeQtyMap]
+  );
+
   // Retail, Wholesale or Carton/Bulk price for a cart line, chosen automatically from the quantities
   const getLineTier = useCallback(
     (item: CartItem): PriceTier => {
       const cat = item.product.category_id ? categoryMap.get(item.product.category_id) : null;
       const moq = getProductWholesaleMOQ(item.product, cat);
       const scope = getProductMOQScope(item.product, cat);
-      const itemQty = productQtyMap.get(item.product.id) || 0;
+      const itemQty = lineItemQty(item);
       const wholesaleQty =
         scope === 'category' ? categoryQtyMap.get(item.product.category_id || 'uncategorized') || 0 : itemQty;
       return resolvePriceTier(item.product, { itemQty, wholesaleQty, wholesaleMoq: moq });
     },
-    [categoryMap, productQtyMap, categoryQtyMap]
+    [categoryMap, lineItemQty, categoryQtyMap]
   );
 
   // "Add N more for Wholesale / Carton price" hint for a cart line
@@ -1968,19 +2044,20 @@ export default function StorefrontPage() {
       const cat = item.product.category_id ? categoryMap.get(item.product.category_id) : null;
       const moq = getProductWholesaleMOQ(item.product, cat);
       const scope = getProductMOQScope(item.product, cat);
-      const itemQty = productQtyMap.get(item.product.id) || 0;
+      const itemQty = lineItemQty(item);
+      const perSizeLine = hasPerSizeMoq(item.product) && Boolean(item.selectedSize);
       const wholesaleQty =
         scope === 'category' ? categoryQtyMap.get(item.product.category_id || 'uncategorized') || 0 : itemQty;
       const carton = getCartonPricing(item.product);
       if (tier === 'retail' && hasWholesaleTier(item.product, moq) && wholesaleQty < moq) {
-        return `Add ${moq - wholesaleQty} more${scope === 'category' ? ` from ${cat?.name || 'this category'}` : ''} for Wholesale ₦${getUnitPrice(item.product, 'wholesale', item.selectedSize).toLocaleString()}`;
+        return `Add ${moq - wholesaleQty} more${scope === 'category' ? ` from ${cat?.name || 'this category'}` : perSizeLine ? ` of this size` : ''} for Wholesale ₦${getUnitPrice(item.product, 'wholesale', item.selectedSize).toLocaleString()}`;
       }
       if (carton && tier !== 'carton' && itemQty < carton.moq && !(isBulkOnly(item.product) && wholesaleQty < moq)) {
-        return `Add ${carton.moq - itemQty} more for Carton/Bulk ₦${getUnitPrice(item.product, 'carton', item.selectedSize).toLocaleString()}`;
+        return `Add ${carton.moq - itemQty} more${perSizeLine ? ' of this size' : ''} for Carton/Bulk ₦${getUnitPrice(item.product, 'carton', item.selectedSize).toLocaleString()}`;
       }
       return null;
     },
-    [getLineTier, categoryMap, productQtyMap, categoryQtyMap]
+    [getLineTier, categoryMap, lineItemQty, categoryQtyMap]
   );
 
   // A method is unavailable if any item in the cart has a blank or zero estimate for it.
@@ -2265,6 +2342,25 @@ export default function StorefrontPage() {
             });
           }
         }
+      } else if (hasPerSizeMoq(item.product)) {
+        // Sizes with their own prices: each size needs its own minimum
+        const sizeTotals = new Map<string, { label: string; qty: number }>();
+        for (const it of moqCart) {
+          if (it.product.id !== prodId) continue;
+          const k = sizeKey(it.selectedSize);
+          const prev = sizeTotals.get(k);
+          sizeTotals.set(k, { label: it.selectedSize || '', qty: (prev?.qty || 0) + it.quantity });
+        }
+        for (const { label, qty } of sizeTotals.values()) {
+          if (qty < moq) {
+            warnings.push({
+              name: `${item.product.name || item.product.title || 'Product'}${label ? ` (${label})` : ''}`,
+              required: moq,
+              current: qty,
+              scope: 'item',
+            });
+          }
+        }
       } else {
         // Per-item MOQ by default
         if (totalQty < moq) {
@@ -2359,6 +2455,11 @@ export default function StorefrontPage() {
           category={matrixProduct.category_id ? categoryMap.get(matrixProduct.category_id) : null}
           categoryQtyInCart={matrixProduct.category_id ? (categoryQtyMap.get(matrixProduct.category_id) || 0) : 0}
           productQtyInCart={productQtyMap.get(matrixProduct.id) || 0}
+          sizeQtyInCart={Object.fromEntries(
+            cart
+              .filter((it) => it.product.id === matrixProduct.id)
+              .reduce((m, it) => m.set(sizeKey(it.selectedSize), (m.get(sizeKey(it.selectedSize)) || 0) + it.quantity), new Map<string, number>())
+          )}
           onClose={() => setMatrixProduct(null)}
           onAddBatchToCart={(items) => handleAddBatchToCart(matrixProduct, items)}
           onAddExtras={addExtrasToCart}

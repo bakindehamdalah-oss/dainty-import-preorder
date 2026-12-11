@@ -7,6 +7,7 @@
 //
 // Prices are chosen automatically from the quantity in the cart:
 //   below the wholesale MOQ -> Retail, from the wholesale MOQ -> Wholesale, from the carton MOQ -> Carton/Bulk.
+// When sizes have their own prices, each size reaches its MOQs on its own (pieces of that size only).
 // Products without these tags behave as normal retail items.
 
 export type PriceTier = 'retail' | 'wholesale' | 'carton';
@@ -91,6 +92,19 @@ export function hasSizePrices(product: PricedProduct | null | undefined): boolea
   return Object.keys(getSizePrices(product)).length > 0;
 }
 
+/**
+ * When sizes have their own prices, each size counts toward its own Wholesale and Carton/Bulk MOQ
+ * (e.g. 12 pcs of 40*60cm for its wholesale price), instead of all sizes added together.
+ */
+export function hasPerSizeMoq(product: PricedProduct | null | undefined): boolean {
+  return hasSizePrices(product);
+}
+
+/** Normalised size key used to count pieces of the same size. */
+export function sizeKey(size?: string | null): string {
+  return size ? normSize(size) : '';
+}
+
 function findSizeEntry(map: SizePriceMap, size?: string | null): SizePriceEntry | undefined {
   if (!size) return undefined;
   if (map[size]) return map[size];
@@ -106,13 +120,15 @@ function findSizeEntry(map: SizePriceMap, size?: string | null): SizePriceEntry 
  * of 2 or more (an MOQ of 1 would give everyone the wholesale price). Bulk-only items always have it.
  */
 export function hasWholesaleTier(product: PricedProduct, wholesaleMoq: number): boolean {
-  if (!(Number(product.wholesale_price) > 0)) return isBulkOnly(product);
+  // A wholesale price can be the main one or one set on any size
+  const sizeWholesale = Object.values(getSizePrices(product)).some((e) => Boolean(e.w));
+  if (!(Number(product.wholesale_price) > 0) && !sizeWholesale) return isBulkOnly(product);
   return isBulkOnly(product) || wholesaleMoq >= 2;
 }
 
 /**
  * Price level that applies automatically from the quantities in the cart.
- *  itemQty      = pieces of this product (all sizes/colours)
+ *  itemQty      = pieces of this product (all sizes/colours), or of the one size when sizes have their own prices
  *  wholesaleQty = pieces counted toward the wholesale MOQ (the category total for category-wide MOQs)
  */
 export function resolvePriceTier(

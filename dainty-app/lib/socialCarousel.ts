@@ -3,7 +3,7 @@
 // anything missing is left out, never invented.
 
 import {
-  getCartonPricing, getPriceRange, hasWholesaleTier, isBulkOnly, PriceTier, TIER_LABEL,
+  getCartonPricing, getPriceRange, hasPerSizeMoq, hasWholesaleTier, isBulkOnly, PriceTier, TIER_LABEL,
 } from './productPricing';
 
 export const SLIDE_W = 1080;
@@ -232,9 +232,10 @@ export function getProductFacts(p: SocialProduct, categories: SocialCategory[]):
   if (!bulkOnly) addTier('retail', 1, '1 pc+');
   if (hasWholesaleTier(p, moq)) {
     const wMoq = Math.max(1, moq);
-    addTier('wholesale', wMoq, `MOQ ${wMoq} ${wMoq === 1 ? 'pc' : 'pcs'}${scope === 'category' ? (cat?.name ? ` (mix in ${cat.name})` : ' (mix in category)') : ''}`);
+    const perSize = hasPerSizeMoq(p) ? ' per size' : '';
+    addTier('wholesale', wMoq, `MOQ ${wMoq} ${wMoq === 1 ? 'pc' : 'pcs'}${scope === 'category' ? (cat?.name ? ` (mix in ${cat.name})` : ' (mix in category)') : perSize}`);
   }
-  if (carton) addTier('carton', carton.moq, `MOQ ${carton.moq} pcs`);
+  if (carton) addTier('carton', carton.moq, `MOQ ${carton.moq} pcs${hasPerSizeMoq(p) ? ' per size' : ''}`);
   if (tiers.length === 0) addTier(bulkOnly ? 'wholesale' : 'retail', 1, '1 pc+');
 
   return {
