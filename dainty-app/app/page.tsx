@@ -1134,6 +1134,8 @@ const ProductCard = React.memo(function ProductCard({
   onAddExtras,
   onOpenMatrix,
   onZoomImage,
+  onOpenProduct,
+  variant = 'card',
 }: {
   product: Product;
   categoryMap: Map<string, Category>;
@@ -1147,7 +1149,11 @@ const ProductCard = React.memo(function ProductCard({
   onAddExtras?: (product: Product, picks: ExtraPicks) => void;
   onOpenMatrix: (product: Product) => void;
   onZoomImage: (url: string) => void;
+  onOpenProduct?: (product: Product) => void;
+  variant?: 'card' | 'page';
 }) {
+  const isPage = variant === 'page';
+  const openProduct = !isPage && onOpenProduct ? () => onOpenProduct(product) : null;
   const extras = useMemo(() => getProductExtras(product), [product]);
   const [extraPicks, setExtraPicks] = useState<ExtraPicks>({});
   const extraCount = Object.values(extraPicks).reduce((sum, q) => sum + (q > 0 ? q : 0), 0);
@@ -1257,16 +1263,15 @@ const ProductCard = React.memo(function ProductCard({
   const hasAir = airFee > 0;
   const hasSea = seaFee > 0;
 
-    return (
-    <div className="group flex flex-col justify-between overflow-hidden rounded-xl sm:rounded-2xl border border-stone-200/90 bg-white shadow-2xs hover:shadow-md hover:border-[#fa9d26]/50 transition-all duration-200">
-      <div>
+  const mediaBlock = (
+    <>
         {/* Crisp product image container with Temu style badges and Zoom */}
         <div className="relative aspect-square w-full overflow-hidden bg-stone-50 flex items-center justify-center p-2 sm:p-3 group/img">
           {activeImage ? (
             <img
               {...shopThumbProps(activeImage)}
               alt={productTitle}
-              onClick={() => onZoomImage(activeImage)}
+              onClick={() => (openProduct ? openProduct() : onZoomImage(activeImage))}
               className="max-h-full max-w-full object-contain cursor-pointer transition-transform duration-300 group-hover:scale-105"
               loading="lazy"
 decoding="async"
@@ -1324,7 +1329,7 @@ decoding="async"
                 onZoomImage(displayActiveImage);
               }}
               title="Click to view full photo clearly"
-              className="absolute bottom-2 right-2 inline-flex items-center gap-1 rounded-md bg-stone-900/80 px-1.5 py-0.5 sm:px-2 sm:py-1 text-[10px] sm:text-[11px] font-medium text-white opacity-0 backdrop-blur-xs transition group-hover:opacity-100 hover:bg-stone-900 z-10 cursor-pointer"
+              className={`absolute bottom-2 right-2 inline-flex items-center gap-1 rounded-md bg-stone-900/80 px-1.5 py-0.5 sm:px-2 sm:py-1 text-[10px] sm:text-[11px] font-medium text-white ${isPage ? 'opacity-100' : 'opacity-0'} backdrop-blur-xs transition group-hover:opacity-100 hover:bg-stone-900 z-10 cursor-pointer`}
             >
               <Maximize2 className="h-3 w-3" />
               <span className="hidden sm:inline">Zoom</span>
@@ -1371,7 +1376,7 @@ decoding="async"
                   setActiveImage(img);
                   if (allColors[idx]) setSelectedColor(allColors[idx]);
                 }}
-                className={`relative h-8 w-8 sm:h-10 sm:w-10 shrink-0 overflow-hidden rounded-md border bg-white p-0.5 transition ${
+                className={`relative ${isPage ? 'h-14 w-14 sm:h-16 sm:w-16' : 'h-8 w-8 sm:h-10 sm:w-10'} shrink-0 overflow-hidden rounded-md border bg-white p-0.5 transition ${
                   activeImage === img ? 'border-[#fa9d26] ring-2 ring-[#fa9d26]/20' : 'border-stone-200 opacity-70 hover:opacity-100'
                 }`}
               >
@@ -1380,7 +1385,11 @@ decoding="async"
             ))}
           </div>
         )}
+    </>
+  );
 
+  const detailsBlock = (
+    <>
         {/* Product Details (Temu High-Density Typography) */}
         <div className="p-2.5 sm:p-4">
           {cat && (
@@ -1388,14 +1397,20 @@ decoding="async"
               {cat.name}
             </span>
           )}
-          <h2 className="mt-0.5 text-xs sm:text-sm font-semibold text-stone-900 line-clamp-2 leading-snug group-hover:text-[#fa9d26] transition-colors min-h-[2rem] sm:min-h-[2.5rem]">
-            {productTitle}
-          </h2>
+          {isPage ? (
+            <h1 className="mt-1 text-lg sm:text-2xl font-bold text-stone-900 leading-snug">{productTitle}</h1>
+          ) : (
+          <h2
+              onClick={openProduct || undefined}
+              className="cursor-pointer mt-0.5 text-xs sm:text-sm font-semibold text-stone-900 line-clamp-2 leading-snug group-hover:text-[#fa9d26] transition-colors min-h-[2rem] sm:min-h-[2.5rem]">
+              {productTitle}
+            </h2>
+          )}
 
           {/* Temu Style Price Highlight */}
           <div className="mt-1.5">
             <div className="flex items-baseline gap-1 flex-wrap">
-              <span className="text-sm sm:text-lg font-black text-[#fa9d26] tracking-tight">
+              <span className={`${isPage ? 'text-2xl sm:text-3xl' : 'text-sm sm:text-lg'} font-black text-[#fa9d26] tracking-tight`}>
                 ₦{Number(displayPrice).toLocaleString()}
               </span>
               {bulkOnly ? (
@@ -1501,12 +1516,25 @@ decoding="async"
             </div>
           )}
 
-          {cleanDescription ? (
+          {!isPage && cleanDescription ? (
             <p className="mt-2 line-clamp-2 text-[10px] sm:text-xs text-stone-500">{cleanDescription}</p>
           ) : null}
-        </div>
-      </div>
 
+          {!isPage && openProduct && (
+            <button
+              type="button"
+              onClick={openProduct}
+              className="mt-1.5 inline-flex items-center gap-0.5 text-[10px] sm:text-xs font-bold text-[#b86200] hover:text-[#fa9d26]"
+            >
+              View details <ChevronRight className="h-3 w-3" />
+            </button>
+          )}
+        </div>
+    </>
+  );
+
+  const actionsBlock = (
+    <>
       {/* Pricing & Actions */}
       <div className="border-t border-stone-100 p-2 sm:p-3 bg-stone-50/70 space-y-2">
         {/* Quantity Stepper */}
@@ -1570,6 +1598,44 @@ decoding="async"
           <span>Add {orderQty} to Cart{extraCount > 0 ? ` + ${extraCount} extra${extraCount === 1 ? '' : 's'}` : ''}</span>
         </button>
       </div>
+    </>
+  );
+
+  if (isPage) {
+    return (
+      <div className="grid gap-4 md:grid-cols-2 md:gap-6 items-start">
+        <div className="group overflow-hidden rounded-2xl border border-stone-200 bg-white shadow-2xs md:sticky md:top-24">
+          {mediaBlock}
+        </div>
+        <div className="overflow-hidden rounded-2xl border border-stone-200 bg-white shadow-2xs">
+          {detailsBlock}
+          {actionsBlock}
+
+      {isPage && (
+        <div className="border-t border-stone-100 p-4 sm:p-5">
+          <h2 className="text-sm font-bold text-stone-900">Product description</h2>
+          {cleanDescription ? (
+            <p className="mt-2 whitespace-pre-line text-xs sm:text-sm leading-relaxed text-stone-700">{cleanDescription}</p>
+          ) : (
+            <p className="mt-2 text-xs sm:text-sm text-stone-500">No extra description for this item yet. Message us on WhatsApp if you have any questions.</p>
+          )}
+          {getMaterial(product) && (
+            <p className="mt-3 text-xs sm:text-sm text-stone-700"><span className="text-stone-500">Material:</span> <strong className="font-semibold text-stone-900">{getMaterial(product)}</strong></p>
+          )}
+        </div>
+      )}
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="group flex flex-col justify-between overflow-hidden rounded-xl sm:rounded-2xl border border-stone-200/90 bg-white shadow-2xs hover:shadow-md hover:border-[#fa9d26]/50 transition-all duration-200">
+      <div>
+        {mediaBlock}
+        {detailsBlock}
+      </div>
+      {actionsBlock}
     </div>
   );
 });
@@ -1942,10 +2008,6 @@ export default function StorefrontPage() {
   }, [products, shuffleSeed]);
 
   const filteredProducts = useMemo(() => {
-    if (focusProductId) {
-      const focused = shuffledProducts.filter((p) => p.id === focusProductId);
-      if (focused.length > 0) return focused;
-    }
     return shuffledProducts.filter((p) => {
       const matchCat = selectedCategory === 'all' || p.category_id === selectedCategory;
       if (!matchCat) return false;
@@ -1959,12 +2021,70 @@ export default function StorefrontPage() {
 
       return title.includes(q) || desc.includes(q) || sizeStr.includes(q) || colorStr.includes(q);
     });
-  }, [shuffledProducts, selectedCategory, deferredSearchQuery, focusProductId]);
+  }, [shuffledProducts, selectedCategory, deferredSearchQuery]);
 
-  // Leave the single saved-item view as soon as the customer searches or picks a category
+  // Leave the product page as soon as the customer searches or picks a category
   useEffect(() => {
     setFocusProductId(null);
   }, [selectedCategory, searchQuery, isCategoriesOnlyView]);
+
+  // Product page: the item being viewed (?product=<id>) and more items from its category
+  const viewedProduct = useMemo(
+    () => (focusProductId ? products.find((p) => p.id === focusProductId) || null : null),
+    [products, focusProductId]
+  );
+  const viewedCategory = viewedProduct?.category_id ? categoryMap.get(String(viewedProduct.category_id)) || null : null;
+  const relatedProducts = useMemo(() => {
+    if (!viewedProduct) return [];
+    const others = shuffledProducts.filter((p) => p.id !== viewedProduct.id);
+    if (!viewedProduct.category_id) return [];
+    return others.filter((p) => p.category_id === viewedProduct.category_id).slice(0, 12);
+  }, [shuffledProducts, viewedProduct]);
+  const relatedCategoryCount = useMemo(
+    () => (viewedProduct?.category_id ? products.filter((p) => p.category_id === viewedProduct.category_id && p.id !== viewedProduct.id).length : 0),
+    [products, viewedProduct]
+  );
+
+  const handleOpenProduct = useCallback((product: Product) => {
+    setFocusProductId(product.id);
+    setFocusFromInstagram(false);
+    if (typeof window !== 'undefined') {
+      const url = new URL(window.location.href);
+      url.searchParams.set('product', product.id);
+      url.searchParams.delete('from');
+      window.history.pushState({ daintyProduct: product.id }, '', url.toString());
+      window.scrollTo({ top: 0 });
+    }
+  }, []);
+
+  function handleCloseProduct() {
+    if (typeof window !== 'undefined' && window.history.state?.daintyProduct) {
+      window.history.back();
+      return;
+    }
+    setFocusProductId(null);
+  }
+
+  // Browser back/forward moves between the shop and product pages
+  useEffect(() => {
+    function onPop() {
+      const id = new URL(window.location.href).searchParams.get('product');
+      setFocusProductId(id && products.some((p) => p.id === id) ? id : null);
+    }
+    window.addEventListener('popstate', onPop);
+    return () => window.removeEventListener('popstate', onPop);
+  }, [products]);
+
+  // Keep the address bar in step when the product page is closed
+  useEffect(() => {
+    if (focusProductId || typeof window === 'undefined') return;
+    const url = new URL(window.location.href);
+    if (url.searchParams.has('product')) {
+      url.searchParams.delete('product');
+      url.searchParams.delete('from');
+      window.history.replaceState(null, '', url.toString());
+    }
+  }, [focusProductId]);
 
   // Zero-cost bandwidth optimization: lazy pagination
   const [visibleProductCount, setVisibleProductCount] = useState<number>(32);
@@ -2574,7 +2694,85 @@ export default function StorefrontPage() {
       {/* Main Content Area */}
       <main className="mx-auto w-full max-w-6xl px-3 sm:px-6 py-4 sm:py-8 pb-24 sm:pb-24 flex-1">
         {/* Dedicated Categories Only View */}
-        {isCategoriesOnlyView ? (
+        {viewedProduct ? (
+          <div className="space-y-6">
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              <button
+                type="button"
+                onClick={handleCloseProduct}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-stone-200 bg-white px-3 py-1.5 font-bold text-stone-700 shadow-2xs hover:border-[#fa9d26] hover:bg-stone-50 transition active:scale-95"
+              >
+                <ChevronLeft className="h-3.5 w-3.5 text-[#fa9d26]" />
+                <span>Back to shop</span>
+              </button>
+              {viewedCategory && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelectedCategory(String(viewedCategory.id));
+                    setIsCategoriesOnlyView(false);
+                    setFocusProductId(null);
+                    if (typeof window !== 'undefined') window.scrollTo({ top: 0 });
+                  }}
+                  className="font-semibold text-stone-500 hover:text-[#b86200]"
+                >
+                  {viewedCategory.name}
+                </button>
+              )}
+              {focusFromInstagram && <span className="rounded-full bg-amber-50 px-2 py-0.5 font-semibold text-[#b86200]">From our Instagram post</span>}
+            </div>
+
+            <ProductCard
+              key={viewedProduct.id}
+              variant="page"
+              product={viewedProduct}
+              categoryMap={categoryMap}
+              onAddToCart={addToCart}
+              onAddExtras={addExtrasToCart}
+              onOpenMatrix={handleOpenMatrix}
+              onZoomImage={handleZoomImage}
+            />
+
+            {relatedProducts.length > 0 && (
+              <section className="space-y-3 pt-2">
+                <div className="flex items-end justify-between gap-2">
+                  <div>
+                    <h2 className="text-base sm:text-lg font-bold text-stone-900">More from {viewedCategory?.name || 'this category'}</h2>
+                    <p className="text-[11px] text-stone-500">Other items you can preorder from the same category</p>
+                  </div>
+                  {viewedCategory && relatedCategoryCount > relatedProducts.length && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSelectedCategory(String(viewedCategory.id));
+                        setIsCategoriesOnlyView(false);
+                        setFocusProductId(null);
+                        if (typeof window !== 'undefined') window.scrollTo({ top: 0 });
+                      }}
+                      className="shrink-0 inline-flex items-center gap-0.5 text-xs font-bold text-[#b86200] hover:text-[#fa9d26]"
+                    >
+                      View all <ChevronRight className="h-3.5 w-3.5" />
+                    </button>
+                  )}
+                </div>
+                <div className="grid grid-cols-2 gap-2.5 sm:gap-4 sm:grid-cols-3 lg:grid-cols-4">
+                  {relatedProducts.map((product) => (
+                    <ProductCard
+                      key={product.id}
+                      product={product}
+                      categoryMap={categoryMap}
+                      onAddToCart={addToCart}
+                      onAddExtras={addExtrasToCart}
+                      onOpenMatrix={handleOpenMatrix}
+                      onZoomImage={handleZoomImage}
+                      onOpenProduct={handleOpenProduct}
+                    />
+                  ))}
+                </div>
+              </section>
+            )}
+          </div>
+        ) : isCategoriesOnlyView ? (
           <div className="space-y-6">
             <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 border-b border-stone-200 pb-4">
               <div>
@@ -2920,26 +3118,6 @@ decoding="async"
           </div>
         ) : (
           <>
-            {focusProductId && filteredProducts.length === 1 && filteredProducts[0].id === focusProductId && (
-              <div className="mb-3 flex items-center justify-between gap-2 rounded-xl border border-amber-200 bg-amber-50/70 px-3 py-2 text-xs">
-                <span className="font-semibold text-stone-700">{focusFromInstagram ? 'Showing the item from our Instagram post' : 'Showing an item from your wishlist'}</span>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setFocusProductId(null);
-                    if (typeof window !== 'undefined') {
-                      const url = new URL(window.location.href);
-                      url.searchParams.delete('product');
-                      url.searchParams.delete('from');
-                      window.history.replaceState(null, '', url.toString());
-                    }
-                  }}
-                  className="rounded-lg bg-[#fa9d26] px-2.5 py-1 font-bold text-white hover:bg-[#e68c1d]"
-                >
-                  Show all products
-                </button>
-              </div>
-            )}
             <div className="grid grid-cols-2 gap-2.5 sm:gap-4 sm:grid-cols-3 lg:grid-cols-4">
               {visibleProducts.map((product) => (
                 <ProductCard
@@ -2950,6 +3128,7 @@ decoding="async"
                   onAddExtras={addExtrasToCart}
                   onOpenMatrix={handleOpenMatrix}
                   onZoomImage={handleZoomImage}
+                  onOpenProduct={handleOpenProduct}
                 />
               ))}
             </div>
