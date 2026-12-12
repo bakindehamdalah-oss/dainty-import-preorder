@@ -33,6 +33,7 @@ import {
   Truck,
   User,
   X,
+  ZoomIn,
 } from 'lucide-react';
 import { shopThumbProps } from '../lib/shopImage';
 import WishlistHeart from './components/WishlistHeart';
@@ -157,14 +158,90 @@ function ExtrasPicker({
   picks,
   onChange,
   large = false,
+  page = false,
+  onZoomImage,
 }: {
   extras: ProductExtra[];
   picks: ExtraPicks;
   onChange: (next: ExtraPicks) => void;
   large?: boolean;
+  /** Product details page: big photo cards so customers can see what each extra is. */
+  page?: boolean;
+  onZoomImage?: (url: string) => void;
 }) {
   if (extras.length === 0) return null;
   const setQty = (id: string, qty: number) => onChange({ ...picks, [id]: Math.max(0, qty) });
+  if (page) {
+    return (
+      <div className="space-y-2" data-testid="extras-picker">
+        <p className="text-sm font-bold text-stone-700">Optional extras</p>
+        <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
+          {extras.map((ex) => {
+            const qty = picks[ex.id] || 0;
+            const on = qty > 0;
+            return (
+              <div
+                key={ex.id}
+                className={`flex flex-col overflow-hidden rounded-xl border-2 bg-white transition ${on ? 'border-[#fa9d26] bg-amber-50' : 'border-stone-200'}`}
+                data-testid="extra-card"
+              >
+                {ex.image ? (
+                  <button
+                    type="button"
+                    onClick={() => onZoomImage?.(ex.image!)}
+                    className="relative block aspect-square w-full bg-white"
+                    aria-label={`View ${ex.name} photo`}
+                    title="Tap to enlarge"
+                  >
+                    <img {...shopThumbProps(ex.image)} alt={ex.name} loading="lazy" decoding="async" className="h-full w-full object-contain" />
+                    <span className="absolute bottom-1.5 right-1.5 rounded-full bg-white/90 p-1 shadow-sm">
+                      <ZoomIn className="h-3.5 w-3.5 text-stone-700" />
+                    </span>
+                  </button>
+                ) : null}
+                <button
+                  type="button"
+                  onClick={() => setQty(ex.id, on ? 0 : 1)}
+                  aria-pressed={on}
+                  className="flex items-start gap-2 px-2.5 pt-2 text-left"
+                  data-testid="extra-toggle"
+                >
+                  <span className={`mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded border ${on ? 'border-[#fa9d26] bg-[#fa9d26]' : 'border-stone-300 bg-white'}`}>
+                    {on && <Check className="h-3 w-3 text-white" />}
+                  </span>
+                  <span className="min-w-0">
+                    <span className="block text-sm font-semibold leading-snug text-stone-800">{ex.name}</span>
+                    <span className="block text-xs font-bold text-[#b86200]">+₦{ex.price.toLocaleString()} each</span>
+                  </span>
+                </button>
+                <div className="mt-auto px-2.5 pb-2.5 pt-2">
+                  {on ? (
+                    <div className="flex items-center justify-between rounded-lg border border-stone-200 bg-white">
+                      <button type="button" onClick={() => setQty(ex.id, qty - 1)} className="p-1.5 text-stone-600 hover:bg-stone-100" aria-label={`Fewer ${ex.name}`}>
+                        <Minus className="h-3.5 w-3.5" />
+                      </button>
+                      <span className="text-sm font-bold text-stone-900" data-testid="extra-qty">{qty}</span>
+                      <button type="button" onClick={() => setQty(ex.id, qty + 1)} className="p-1.5 text-stone-600 hover:bg-stone-100" aria-label={`More ${ex.name}`}>
+                        <Plus className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setQty(ex.id, 1)}
+                      className="w-full rounded-lg border border-stone-200 py-1.5 text-xs font-bold text-stone-700 hover:border-[#fa9d26] hover:text-[#b86200]"
+                    >
+                      Add extra
+                    </button>
+                  )}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+    );
+  }
   const txt = large ? 'text-xs' : 'text-[10px] sm:text-[11px]';
   return (
     <div className="space-y-1" data-testid="extras-picker">
@@ -1563,7 +1640,7 @@ decoding="async"
           </div>
         </div>
 
-        {extras.length > 0 && <ExtrasPicker extras={extras} picks={extraPicks} onChange={setExtraPicks} />}
+        {extras.length > 0 && <ExtrasPicker extras={extras} picks={extraPicks} onChange={setExtraPicks} page={isPage} onZoomImage={onZoomImage} />}
 
         {/* Multi-Variant Batch Order button if item has variants in wholesale */}
         {bulkOnly && (
