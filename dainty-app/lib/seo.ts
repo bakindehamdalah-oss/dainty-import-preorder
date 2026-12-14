@@ -53,7 +53,7 @@ export async function categorySitemapEntries(): Promise<MetadataRoute.Sitemap> {
  */
 export async function productSitemapEntries(): Promise<MetadataRoute.Sitemap> {
   const { products } = await getCatalog();
-  return products.filter(isIndexable).map((p) => ({
+  return products.filter((p) => isIndexable(p, products)).map((p) => ({
     url: absoluteUrl(productPath(p)),
     changeFrequency: 'weekly' as const,
     priority: 0.8,

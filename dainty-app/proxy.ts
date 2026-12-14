@@ -19,11 +19,11 @@ export async function proxy(request: NextRequest) {
 
   try {
     const res = await fetch(
-      `${url}/rest/v1/products?id=eq.${encodeURIComponent(id)}&select=id,name,title,is_active`,
+      `${url}/rest/v1/products?id=eq.${encodeURIComponent(id)}&select=id,name,title,description,is_active`,
       { headers: { apikey: key, Authorization: `Bearer ${key}` }, signal: AbortSignal.timeout(2500) }
     );
     if (!res.ok) return NextResponse.next(); // keep the old in-page behaviour if lookup fails
-    const rows = (await res.json()) as { id: string; name?: string | null; title?: string | null; is_active?: boolean | null }[];
+    const rows = (await res.json()) as { id: string; name?: string | null; title?: string | null; description?: string | null; is_active?: boolean | null }[];
     const product = rows[0];
     if (!product || product.is_active === false) {
       rest.pathname = '/';

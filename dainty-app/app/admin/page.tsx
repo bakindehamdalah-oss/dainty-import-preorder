@@ -11,6 +11,7 @@ import ProductPricingExtras from './ProductPricingExtras';
 import ProductAddOns from './ProductAddOns';
 import ProductSizeChart from './ProductSizeChart';
 import { buildMaterialMetaTag, getMaterial, MAX_MATERIAL_LENGTH } from '../../lib/productMaterial';
+import { buildDisplayNameMetaTag, getDisplayName, MAX_DISPLAY_NAME_LENGTH } from '../../lib/productDisplayName';
 import { buildSizeChartMetaTag, emptySizeChartDraft, getSizeChart, hasSizeChartDraft, SizeChartDraft, sizeChartToDraft } from '../../lib/sizeChart';
 import { buildExtrasMetaTag, ExtraDraft, extrasToDrafts, getProductExtras, incompleteExtra } from '../../lib/productExtras';
 import { buildPricingMetaTags, getCartonPricing, getSizePrices, isBulkOnly, SizePriceMap } from '../../lib/productPricing';
@@ -85,6 +86,7 @@ type EditProductState = {
   extras: ExtraDraft[];
   sizeChart: SizeChartDraft;
   material: string;
+  displayName: string;
 };
 
 type EditCategoryState = {
@@ -160,6 +162,7 @@ type DraftPhotoItem = {
   extras?: ExtraDraft[];
   sizeChart?: SizeChartDraft;
   material?: string;
+  displayName?: string;
 };
 
 
@@ -1324,6 +1327,7 @@ export default function AdminPage() {
           extras: sameForAll ? sharedExtras : [],
           sizeChart: sameForAll ? sharedSizeChart : emptySizeChartDraft(),
           material: sameForAll ? sharedMaterial : '',
+          displayName: '',
         };
 
         setDraftItems((prev) => [...prev, newItem]);
@@ -1357,6 +1361,7 @@ export default function AdminPage() {
           extras: sameForAll ? sharedExtras : [],
           sizeChart: sameForAll ? sharedSizeChart : emptySizeChartDraft(),
           material: sameForAll ? sharedMaterial : '',
+          displayName: '',
         };
       });
 
@@ -1666,6 +1671,8 @@ export default function AdminPage() {
       if (chartTag) descText = `${descText}\n${chartTag}`;
       const materialTag = buildMaterialMetaTag(item.material);
       if (materialTag) descText = `${descText}\n${materialTag}`;
+      const displayNameTag = buildDisplayNameMetaTag(item.displayName);
+      if (displayNameTag) descText = `${descText}\n${displayNameTag}`;
 
       return {
         name: cleanName,
@@ -1783,6 +1790,7 @@ export default function AdminPage() {
       extras: extrasToDrafts(getProductExtras(p)),
       sizeChart: sizeChartToDraft(getSizeChart(p)),
       material: getMaterial(p),
+      displayName: getDisplayName(p),
     });
   }
 
@@ -1862,6 +1870,8 @@ export default function AdminPage() {
     if (chartTag) descText = `${descText}\n${chartTag}`;
     const materialTag = buildMaterialMetaTag(editingProduct.material);
     if (materialTag) descText = `${descText}\n${materialTag}`;
+    const displayNameTag = buildDisplayNameMetaTag(editingProduct.displayName);
+    if (displayNameTag) descText = `${descText}\n${displayNameTag}`;
 
     const payload: Record<string, unknown> = {
       name: cleanName,
@@ -2988,6 +2998,20 @@ export default function AdminPage() {
 
                     {/* Optional size chart */}
                     <ProductSizeChart compact chart={item.sizeChart || emptySizeChartDraft()} sizes={item.size} onChange={(v) => updateDraftItem(item.tempId, 'sizeChart', v)} />
+
+                    {/* Optional customer-facing name (for coded products) */}
+                    <div className="space-y-1">
+                      <label className="text-[11px] font-bold text-stone-700">Customer-facing name <span className="font-normal text-stone-400">(optional)</span></label>
+                      <input
+                        type="text"
+                        maxLength={MAX_DISPLAY_NAME_LENGTH}
+                        value={item.displayName || ''}
+                        onChange={(e) => updateDraftItem(item.tempId, 'displayName', e.target.value)}
+                        placeholder="e.g. Pink Butterfly iPhone Case"
+                        className="w-full rounded-lg border border-stone-300 bg-white px-3 py-2 text-xs focus:border-stone-900 focus:outline-hidden"
+                      />
+                      <p className="text-[10px] text-stone-500">Shown to customers and Google instead of a product code (e.g. PC 0000 1). Describe only what the photo shows. The code stays as the internal name.</p>
+                    </div>
 
                     {/* Optional material used */}
                     <div className="space-y-1">
@@ -4688,6 +4712,20 @@ export default function AdminPage() {
 
                 {/* Optional size chart */}
                 <ProductSizeChart chart={editingProduct.sizeChart} sizes={editingProduct.size} onChange={(v) => setEditingProduct({ ...editingProduct, sizeChart: v })} />
+
+                {/* Optional customer-facing name (for coded products) */}
+                <div className="space-y-1">
+                  <label className="text-xs font-bold text-stone-700">Customer-facing name <span className="font-normal text-stone-400">(optional)</span></label>
+                  <input
+                    type="text"
+                    maxLength={MAX_DISPLAY_NAME_LENGTH}
+                    value={editingProduct.displayName}
+                    onChange={(e) => setEditingProduct({ ...editingProduct, displayName: e.target.value })}
+                    placeholder="e.g. Pink Butterfly iPhone Case"
+                    className="w-full rounded-lg border border-stone-300 bg-white px-3 py-2 text-xs focus:border-stone-900 focus:outline-hidden"
+                  />
+                  <p className="text-[11px] text-stone-500">Shown to customers and Google instead of a product code (e.g. PC 0000 1). Describe only what the photo shows. The code stays as the internal name.</p>
+                </div>
 
                 {/* Optional material used */}
                 <div className="space-y-1">

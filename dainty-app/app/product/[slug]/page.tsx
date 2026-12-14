@@ -3,7 +3,11 @@ import { notFound } from 'next/navigation';
 import StorefrontPage, { type StorefrontInitialData } from '../../Storefront';
 import { getCatalog, isIndexable, seoDescriptionFor, seoTitleFor, type CatalogProduct } from '../../../lib/catalogServer';
 import {
+  CATEGORY_PAGES_ENABLED,
+  categoryPath,
   cleanDescription,
+  productCode,
+  isCodeName,
   displayName,
   findProductBySlug,
   priceFacts,
@@ -44,7 +48,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
     title: { absolute: title },
     description,
     alternates: { canonical },
-    robots: isIndexable(product) ? { index: true, follow: true } : { index: false, follow: true },
+    robots: isIndexable(product, catalog.products) ? { index: true, follow: true } : { index: false, follow: true },
     openGraph: {
       type: 'website',
       siteName: 'Dainty Import',
@@ -63,7 +67,8 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
   };
 }
 
-function productJsonLd(product: CatalogProduct, categoryName: string | undefined) {
+function productJsonLd(product: CatalogProduct, category: { name: string; slug?: string | null } | null) {
+  const categoryName = category?.name;
   const url = absoluteUrl(productPath(product));
   const name = displayName(product, categoryName);
   const facts = priceFacts(product);
@@ -82,7 +87,8 @@ function productJsonLd(product: CatalogProduct, categoryName: string | undefined
     '@id': `${url}#product`,
     name,
     url,
-    sku: product.id,
+    sku: isCodeName(productCode(product)) ? productCode(product) : product.id.slice(0, 8).toUpperCase(),
+    productID: product.id,
     description: about || productSeoDescription(product, categoryName),
     ...(images.length ? { image: images } : {}),
     ...(categoryName ? { category: categoryName } : {}),
@@ -93,7 +99,10 @@ function productJsonLd(product: CatalogProduct, categoryName: string | undefined
     '@type': 'BreadcrumbList',
     itemListElement: [
       { '@type': 'ListItem', position: 1, name: 'Home', item: `${SITE_URL}/` },
-      { '@type': 'ListItem', position: 2, name, item: url },
+      ...(CATEGORY_PAGES_ENABLED && category
+        ? [{ '@type': 'ListItem', position: 2, name: category.name, item: absoluteUrl(categoryPath(category)) }]
+        : []),
+      { '@type': 'ListItem', position: CATEGORY_PAGES_ENABLED && category ? 3 : 2, name, item: url },
     ],
   };
   return [productLd, breadcrumbLd];
@@ -122,7 +131,7 @@ async function ProductContent({ params }: Props) {
 
   return (
     <>
-      {productJsonLd(product, category?.name).map((ld, i) => (
+      {productJsonLd(product, category).map((ld, i) => (
         <script key={i} type="application/ld+json" dangerouslySetInnerHTML={jsonLdScript(ld)} />
       ))}
       <StorefrontPage initialData={initialData} initialProductId={product.id} />

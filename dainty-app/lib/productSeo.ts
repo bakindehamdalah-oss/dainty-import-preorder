@@ -1,4 +1,5 @@
 // Search-engine helpers for product pages. Pure functions only (safe in server and browser code).
+import { getDisplayName } from './productDisplayName';
 import { getCartonPricing, getPriceRange, getSizePrices, isBulkOnly, startingTier } from './productPricing';
 
 export type SeoProduct = {
@@ -21,8 +22,16 @@ export function isUuid(value: string | null | undefined): boolean {
   return Boolean(value && UUID_RE.test(value));
 }
 
-export function productName(p: SeoProduct): string {
+type NamedProduct = { id: string; name?: string | null; title?: string | null; description?: string | null };
+
+/** The product code / internal name exactly as saved in the admin (e.g. "PC 0000 1"). */
+export function productCode(p: NamedProduct): string {
   return String(p.name || p.title || 'Product').trim() || 'Product';
+}
+
+/** Name customers and search engines see: the optional customer-facing name, else the saved name. */
+export function productName(p: NamedProduct): string {
+  return getDisplayName(p) || productCode(p);
 }
 
 /** Names like "PC 0000 1" are stock codes with no words a shopper would search for. */
@@ -44,12 +53,23 @@ export function slugify(text: string): string {
 }
 
 /** Stable, readable product address: /product/retro-chic-bag-816ed840 */
-export function productSlug(p: { id: string; name?: string | null; title?: string | null }): string {
-  const base = slugify(productName(p as SeoProduct)) || 'product';
+export function productSlug(p: NamedProduct): string {
+  const base = slugify(productName(p)) || 'product';
   return `${base}-${String(p.id).slice(0, 8).toLowerCase()}`;
 }
 
-export function productPath(p: { id: string; name?: string | null; title?: string | null }): string {
+/**
+ * Address reserved for category landing pages (Stage 3), e.g. /category/iphone-cases.
+ * Product breadcrumbs link to it once CATEGORY_PAGES_ENABLED is switched on.
+ */
+export function categoryPath(c: { slug?: string | null; name: string }): string {
+  return `/category/${slugify(c.slug || c.name) || 'all'}`;
+}
+
+/** Turned on in Stage 3 when /category/<slug> pages exist. */
+export const CATEGORY_PAGES_ENABLED = false;
+
+export function productPath(p: NamedProduct): string {
   return `/product/${productSlug(p)}`;
 }
 
@@ -174,9 +194,10 @@ export function productSeoDescription(p: SeoProduct, categoryName?: string | nul
   const about = clip(cleanDescription(p.description), 70);
   const lead = `Preorder ${name}${categoryName && !name.toLowerCase().includes(categoryName.toLowerCase()) ? ` (${categoryName})` : ''} from China with Dainty Import.`;
   const tail = 'Ships to Nigeria by air or sea.';
-  const core = [lead, extra || '', priceSentence(p), tail].filter(Boolean).join(' ');
+  const code = getDisplayName(p) && productCode(p) !== productName(p) ? `Code ${productCode(p)}.` : '';
+  const core = [lead, extra || '', code, priceSentence(p), tail].filter(Boolean).join(' ');
   if (about && core.length + about.length + 2 <= 175) {
-    return [lead, `${about}${/[.!?…]$/.test(about) ? '' : '.'}`, extra || '', priceSentence(p), tail].filter(Boolean).join(' ');
+    return [lead, `${about}${/[.!?…]$/.test(about) ? '' : '.'}`, extra || '', code, priceSentence(p), tail].filter(Boolean).join(' ');
   }
   return clip(core, 200);
 }

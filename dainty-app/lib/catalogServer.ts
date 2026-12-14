@@ -3,7 +3,7 @@
 // the storefront still loads live data in the browser, so customers always see current prices.
 import { createClient } from '@supabase/supabase-js';
 import { cacheLife } from 'next/cache';
-import { isCodeName, naira, priceFacts, productColors, productName, productSeoDescription, productSeoTitle } from './productSeo';
+import { cleanDescription, isCodeName, productCode, naira, priceFacts, productColors, productImages, productName, productSeoDescription, productSeoTitle } from './productSeo';
 
 export type CatalogProduct = Record<string, unknown> & {
   id: string;
@@ -54,8 +54,22 @@ export async function getCatalog(): Promise<{
 }
 
 /** Products that deserve their own search result (stock-code names like "PC 0000 1" are kept out). */
-export function isIndexable(p: CatalogProduct): boolean {
-  return !isCodeName(productName(p));
+/**
+ * A product is offered to Google when it has meaningful information of its own:
+ *  - at least one photo, and
+ *  - a name with real words (a customer-facing name, or a descriptive saved name), or a
+ *    written description that no other product shares.
+ * Code-only items such as "PC 0000 1" with the shared category text stay out of the sitemap
+ * (their pages still work, marked noindex) and join automatically once the admin gives them a
+ * customer-facing name or their own description. Nothing is excluded permanently.
+ */
+export function isIndexable(p: CatalogProduct, products: CatalogProduct[]): boolean {
+  if (p.is_active === false) return false;
+  if (productImages(p).length === 0) return false;
+  if (!isCodeName(productName(p))) return true;
+  const own = cleanDescription(p.description);
+  if (own.length < 30) return false;
+  return !products.some((o) => o.id !== p.id && cleanDescription(o.description) === own);
 }
 
 /**
@@ -67,7 +81,9 @@ function distinguishing(p: CatalogProduct, products: CatalogProduct[]): { title?
   const key = productName(p).toLowerCase();
   const group = products.filter((o) => productName(o).toLowerCase() === key);
   if (group.length < 2) return {};
-  const code = (o: CatalogProduct) => `Item ${String(o.id).slice(0, 4).toUpperCase()}`;
+  // A product code like "PC 0000 1" when the item has a customer-facing name, else a short id
+  const hasCode = (o: CatalogProduct) => productCode(o) !== productName(o);
+  const code = (o: CatalogProduct) => (hasCode(o) ? productCode(o) : `Item ${String(o.id).slice(0, 4).toUpperCase()}`);
   const price = (o: CatalogProduct) => (priceFacts(o).min > 0 ? naira(priceFacts(o).min) : '');
   const colours = (o: CatalogProduct) => productColors(o).slice(0, 2).join(', ');
   const unique = (fn: (o: CatalogProduct) => string) => {
@@ -79,7 +95,7 @@ function distinguishing(p: CatalogProduct, products: CatalogProduct[]): { title?
   if (unique((o) => `${price(o)} ${colours(o)}`)) {
     return { title: [price(p), colours(p)].filter(Boolean).join(', '), extra: `Colours: ${productColors(p).slice(0, 4).join(', ')}.` };
   }
-  return { title: [price(p), code(p)].filter(Boolean).join(', '), extra: `${code(p)}.` };
+  return { title: [price(p), code(p)].filter(Boolean).join(', '), extra: hasCode(p) ? '' : `${code(p)}.` };
 }
 
 export function seoTitleFor(p: CatalogProduct, products: CatalogProduct[], categoryName?: string | null): string {

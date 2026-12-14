@@ -40,6 +40,7 @@ import WishlistHeart from './components/WishlistHeart';
 import SizeChartButton from './components/SizeChartButton';
 import { findProductBySlug, productPath } from '../lib/productSeo';
 import { getMaterial } from '../lib/productMaterial';
+import { getDisplayName } from '../lib/productDisplayName';
 import {
   getCartonPricing,
   getPriceRange,
@@ -436,7 +437,9 @@ function MatrixOrderModal({
   onAddExtras?: (product: Product, picks: ExtraPicks) => void;
   onZoomImage: (url: string) => void;
 }) {
-  const productTitle = product.name || product.title || 'Product';
+  const productCode = product.name || product.title || 'Product';
+  // Customer-facing name (if the admin entered one) replaces a product code like "PC 0000 1"
+  const productTitle = getDisplayName(product) || productCode;
   const extras = useMemo(() => getProductExtras(product), [product]);
   const [extraPicks, setExtraPicks] = useState<ExtraPicks>({});
   const moq = getProductWholesaleMOQ(product, category);
@@ -1235,7 +1238,9 @@ const ProductCard = React.memo(function ProductCard({
   const extras = useMemo(() => getProductExtras(product), [product]);
   const [extraPicks, setExtraPicks] = useState<ExtraPicks>({});
   const extraCount = Object.values(extraPicks).reduce((sum, q) => sum + (q > 0 ? q : 0), 0);
-  const productTitle = product.name || product.title || 'Product';
+  const productCode = product.name || product.title || 'Product';
+  // Customer-facing name (if the admin entered one) replaces a product code like "PC 0000 1"
+  const productTitle = getDisplayName(product) || productCode;
   const bulkOnly = isBulkOnly(product);
   const cat = product.category_id ? (categoryMap.get(String(product.category_id)) || categoryMap.get(product.category_id)) : null;
   const moq = getProductWholesaleMOQ(product, cat);
@@ -1476,7 +1481,12 @@ decoding="async"
             </span>
           )}
           {isPage ? (
+            <>
             <h1 className="mt-1 text-lg sm:text-2xl font-bold text-stone-900 leading-snug">{productTitle}</h1>
+            {productTitle !== productCode && (
+              <p className="mt-0.5 text-[11px] font-medium text-stone-500">Code: {productCode}</p>
+            )}
+            </>
           ) : (
           <h2
               onClick={openProduct || undefined}
