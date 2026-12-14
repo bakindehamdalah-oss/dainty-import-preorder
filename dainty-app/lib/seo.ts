@@ -1,4 +1,6 @@
 import type { MetadataRoute } from 'next';
+import { getCatalog, isIndexable } from './catalogServer';
+import { productImages, productPath } from './productSeo';
 
 /**
  * Canonical public address of the storefront. Always the production domain,
@@ -46,9 +48,15 @@ export async function categorySitemapEntries(): Promise<MetadataRoute.Sitemap> {
 }
 
 /**
- * Stage 2 adds one entry per active product page (with its photo).
- * Kept empty until those pages exist, so the sitemap never lists missing URLs.
+ * One entry per active product page (with its photos). Stock-code items such as
+ * "PC 0000 1" are left out: their pages work for customers but are kept out of Google.
  */
 export async function productSitemapEntries(): Promise<MetadataRoute.Sitemap> {
-  return [];
+  const { products } = await getCatalog();
+  return products.filter(isIndexable).map((p) => ({
+    url: absoluteUrl(productPath(p)),
+    changeFrequency: 'weekly' as const,
+    priority: 0.8,
+    images: productImages(p).slice(0, 3),
+  }));
 }
