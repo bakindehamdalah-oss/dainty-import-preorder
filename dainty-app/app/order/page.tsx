@@ -29,7 +29,10 @@ import { shopThumbProps } from '../../lib/shopImage';
 
 export type OrderItem = {
   productId: string;
+  /** The original product code, kept for staff and order records */
   title: string;
+  /** Customer-facing name saved with the order, when the product has one */
+  displayName?: string | null;
   price: number;
   quantity: number;
   selectedSize?: string | null;
@@ -622,7 +625,7 @@ export default function OrderCatalogPage() {
                             {/* eslint-disable-next-line @next/next/no-img-element */}
                             <img
                               {...shopThumbProps(item.selectedImage)}
-                              alt={item.title}
+                              alt={item.displayName || item.title}
                               loading="lazy"
                               decoding="async"
                               className="h-full w-full object-cover cursor-zoom-in"
@@ -648,8 +651,11 @@ export default function OrderCatalogPage() {
                       <div className="flex flex-1 flex-col justify-between min-w-0">
                         <div>
                           <h3 className="text-xs font-bold text-stone-900 line-clamp-2 leading-snug">
-                            {item.title}
+                            {item.displayName || item.title}
                           </h3>
+                          {item.displayName && item.displayName !== item.title && (
+                            <p className="mt-0.5 text-[10px] text-stone-500">Product code: {item.title}</p>
+                          )}
 
                           {/* Selected specifications */}
                           <div className="mt-1 flex flex-wrap gap-1">

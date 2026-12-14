@@ -65,6 +65,7 @@ import { isExtraLineId } from '../../lib/productExtras';
 type OrderItem = {
   productId: string;
   title: string;
+  displayName?: string | null;
   price: number;
   quantity: number;
   selectedSize?: string | null;
@@ -551,7 +552,7 @@ export default function MePage() {
                         {/* eslint-disable-next-line @next/next/no-img-element */}
                         <img
                           {...shopThumbProps(item.selectedImage)}
-                          alt={item.title}
+                          alt={item.displayName || item.title}
                           loading="lazy"
                           decoding="async"
                           className="h-full w-full cursor-zoom-in object-cover"
@@ -574,7 +575,10 @@ export default function MePage() {
                   </div>
 
                   <div className="min-w-0 flex-1">
-                    <h4 className="line-clamp-1 text-sm font-semibold text-stone-900">{item.title}</h4>
+                    <h4 className="line-clamp-1 text-sm font-semibold text-stone-900">{item.displayName || item.title}</h4>
+                    {item.displayName && item.displayName !== item.title && (
+                      <p className="text-[11px] text-stone-500">Product code: {item.title}</p>
+                    )}
                     <div className="mt-0.5 flex flex-wrap gap-1 text-xs text-stone-500">
                       {item.selectedColor && <span>Color: {item.selectedColor}</span>}
                       {item.selectedColor && item.selectedSize && <span>•</span>}

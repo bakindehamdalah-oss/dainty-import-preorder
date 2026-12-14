@@ -40,7 +40,29 @@ import WishlistHeart from './components/WishlistHeart';
 import SizeChartButton from './components/SizeChartButton';
 import { findProductBySlug, productPath } from '../lib/productSeo';
 import { getMaterial } from '../lib/productMaterial';
-import { getDisplayName } from '../lib/productDisplayName';
+import { buildDisplayNameMetaTag, getDisplayName } from '../lib/productDisplayName';
+
+/**
+ * How a cart or order line is shown to customers: the customer-facing name when the product has
+ * one, with the original product code underneath. The code itself (product name/title) is what is
+ * saved on the order and used by staff, so nothing about order processing changes.
+ */
+function cartLineLabel(product: { id: string; name?: string | null; title?: string | null; description?: string | null }): {
+  name: string;
+  code: string | null;
+} {
+  const code = product.name || product.title || 'Product';
+  const display = getDisplayName(product);
+  if (!display || display.toLowerCase() === code.toLowerCase()) return { name: code, code: null };
+  // Optional extras are saved as "<code> – <extra>"; show just the main product's code
+  const baseCode = isExtraLineId(product.id) && code.includes(' – ') ? code.slice(0, code.lastIndexOf(' – ')) : code;
+  return { name: display, code: baseCode };
+}
+
+function cartLineText(product: Parameters<typeof cartLineLabel>[0]): string {
+  const l = cartLineLabel(product);
+  return l.code ? `${l.name} (${l.code})` : l.name;
+}
 import {
   getCartonPricing,
   getPriceRange,
@@ -117,6 +139,7 @@ type ExtraPicks = Record<string, number>;
 function makeExtraProduct(parent: Product, extra: ProductExtra): Product {
   const parentName = parent.name || parent.title || 'Product';
   const name = `${parentName} – ${extra.name}`;
+  const parentDisplay = getDisplayName(parent);
   const image = extra.image || parent.image_url || null;
   return {
     id: extraLineId(parent.id, extra.id),
@@ -129,7 +152,8 @@ function makeExtraProduct(parent: Product, extra: ProductExtra): Product {
     wholesale_moq: null,
     min_order_qty: null,
     moq_scope: 'item',
-    description: null,
+    // Customer-facing name only (shown in the cart); the line's own name stays the product code
+    description: parentDisplay ? buildDisplayNameMetaTag(`${parentDisplay} – ${extra.name}`) || null : null,
     image_url: image,
     images: image ? [image] : null,
     colors: null,
@@ -2486,6 +2510,7 @@ export default function StorefrontPage({
     const itemsMapped = itemsToSave.map((i) => ({
       productId: i.product.id,
       title: i.product.name || i.product.title || 'Product',
+      ...(cartLineLabel(i.product).code ? { displayName: cartLineLabel(i.product).name } : {}),
       price: getUnitPrice(i.product, tierForCartLine(i, itemsToSave, categoryMap), i.selectedSize),
       priceTier: tierForCartLine(i, itemsToSave, categoryMap),
       quantity: i.quantity,
@@ -2604,7 +2629,7 @@ export default function StorefrontPage({
         for (const { label, qty } of sizeTotals.values()) {
           if (qty < moq) {
             warnings.push({
-              name: `${item.product.name || item.product.title || 'Product'}${label ? ` (${label})` : ''}`,
+              name: `${cartLineText(item.product)}${label ? ` (${label})` : ''}`,
               required: moq,
               current: qty,
               scope: 'item',
@@ -2615,7 +2640,7 @@ export default function StorefrontPage({
         // Per-item MOQ by default
         if (totalQty < moq) {
           warnings.push({
-            name: item.product.name || item.product.title || 'Product',
+            name: cartLineText(item.product),
             required: moq,
             current: totalQty,
             scope: 'item',
@@ -3422,7 +3447,7 @@ decoding="async"
                   {item.selectedImage ? (
                     <img
                       {...shopThumbProps(item.selectedImage)}
-                      alt={item.product.name || 'Item'}
+                      alt={cartLineLabel(item.product).name}
                       loading="lazy"
                       decoding="async"
                       className="h-9 w-9 shrink-0 rounded-md border border-stone-200 object-contain bg-white"
@@ -3434,8 +3459,11 @@ decoding="async"
                   )}
                   <div className="min-w-0 flex-1">
                     <p className="truncate text-xs font-semibold text-stone-900">
-                      {item.product.name || item.product.title || 'Product'}
+                      {cartLineLabel(item.product).name}
                     </p>
+                    {cartLineLabel(item.product).code && (
+                      <p className="truncate text-[10px] text-stone-500">Product code: {cartLineLabel(item.product).code}</p>
+                    )}
                     <p className="truncate text-[10px] text-stone-500">
                       {meta && <span>{meta} · </span>}
                       <span className="font-bold text-stone-900">₦{(unitPrice * item.quantity).toLocaleString()}</span>

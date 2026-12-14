@@ -15,6 +15,7 @@ import { isExtraLineId } from '../../lib/productExtras';
 type OrderItem = {
   productId: string;
   title: string;
+  displayName?: string | null;
   price: number;
   quantity: number;
   selectedSize?: string | null;
@@ -472,13 +473,16 @@ export default function TrackOrderPage() {
                   <div className="flex items-center gap-3 min-w-0 flex-1">
                     {item.selectedImage ? (
                       <button onClick={() => setZoomedImage(item.selectedImage || null)} className="h-14 w-14 shrink-0 overflow-hidden rounded-lg border border-stone-200">
-                        <img {...shopThumbProps(item.selectedImage)} alt={item.title} loading="lazy" decoding="async" className="h-full w-full object-cover" />
+                        <img {...shopThumbProps(item.selectedImage)} alt={item.displayName || item.title} loading="lazy" decoding="async" className="h-full w-full object-cover" />
                       </button>
                     ) : (
                       <div className="flex h-14 w-14 items-center justify-center rounded-lg bg-stone-100"><Package className="h-5 w-5 text-stone-400" /></div>
                     )}
                     <div className="min-w-0 flex-1">
-                      <p className="text-sm font-bold text-stone-900 line-clamp-1">{item.title}</p>
+                      <p className="text-sm font-bold text-stone-900 line-clamp-1">{item.displayName || item.title}</p>
+                      {item.displayName && item.displayName !== item.title && (
+                        <p className="text-[11px] text-stone-500">Product code: {item.title}</p>
+                      )}
                       <p className="text-xs text-stone-500">{item.selectedColor ? `Color: ${item.selectedColor} · ` : ''}{item.selectedSize ? `Size: ${item.selectedSize} · ` : ''}Qty: {item.quantity}</p>
                       <p className="text-xs font-black text-amber-800 mt-0.5">₦{(Number(item.price) * Number(item.quantity)).toLocaleString()}</p>
                     </div>
