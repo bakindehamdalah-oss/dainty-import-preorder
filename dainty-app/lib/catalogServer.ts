@@ -90,10 +90,13 @@ function distinguishing(p: CatalogProduct, products: CatalogProduct[]): { title?
     const mine = fn(p);
     return Boolean(mine) && group.every((o) => o.id === p.id || fn(o) !== mine);
   };
+  // Items with a customer-facing name keep their product code, which is always unique
+  if (hasCode(p) && unique(code)) return { title: code(p) };
   if (unique(price)) return { title: price(p) };
   if (unique(colours)) return { title: colours(p), extra: `Colours: ${productColors(p).slice(0, 4).join(', ')}.` };
   if (unique((o) => `${price(o)} ${colours(o)}`)) {
-    return { title: [price(p), colours(p)].filter(Boolean).join(', '), extra: `Colours: ${productColors(p).slice(0, 4).join(', ')}.` };
+    const list = productColors(p).slice(0, 4).join(', ');
+    return { title: [price(p), colours(p)].filter(Boolean).join(', '), extra: list ? `Colours: ${list}.` : '' };
   }
   return { title: [price(p), code(p)].filter(Boolean).join(', '), extra: hasCode(p) ? '' : `${code(p)}.` };
 }

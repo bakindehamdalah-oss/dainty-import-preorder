@@ -1,5 +1,6 @@
 import type { Metadata } from 'next';
 import { notFound } from 'next/navigation';
+import { cacheLife } from 'next/cache';
 import StorefrontPage, { type StorefrontInitialData } from '../../Storefront';
 import { getCatalog, isIndexable, seoDescriptionFor, seoTitleFor, type CatalogProduct } from '../../../lib/catalogServer';
 import {
@@ -26,7 +27,11 @@ export async function generateStaticParams() {
   return products.map((p) => ({ slug: productSlug(p) }));
 }
 
+// Cached per product link, so a product added after the last deploy gets a complete page
+// (title, description, canonical, robots) on its first visit, not the generic site shell.
 async function loadProduct(slug: string) {
+  'use cache';
+  cacheLife('minutes');
   const catalog = await getCatalog();
   const product = findProductBySlug(catalog.products, slug);
   if (!product) return null;

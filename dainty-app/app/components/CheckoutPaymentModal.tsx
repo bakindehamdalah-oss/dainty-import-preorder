@@ -57,9 +57,9 @@ export const BANK_DETAILS = {
 export default function CheckoutPaymentModal({
   isOpen,
   onClose,
-  orderId,
-  amount,
-  totalPieces,
+  orderId: liveOrderId,
+  amount: liveAmount,
+  totalPieces: liveTotalPieces,
   shippingMethod,
   shippingTimeline,
   initialStep = 'info',
@@ -105,6 +105,22 @@ export default function CheckoutPaymentModal({
   const [isUploadingReceipt, setIsUploadingReceipt] = useState(false);
   const [receiptUploadSuccess, setReceiptUploadSuccess] = useState(false);
   const [receiptError, setReceiptError] = useState<string | null>(null);
+
+  // Keep the order number fixed once the customer says they've paid. The cart empties at that
+  // point and the store would otherwise hand this window a placeholder number, so the receipt,
+  // reference and Track Order link must keep using the real order.
+  const [paid, setPaid] = useState<{ orderId: string; amount: number; totalPieces: number } | null>(null);
+  if (!isOpen && (paid || step === 'thankyou' || receiptUrl || receiptUploadSuccess || receiptError)) {
+    // Closed after paying: the next checkout starts fresh with its own order number
+    setPaid(null);
+    if (step === 'thankyou') setStep(initialStep);
+    setReceiptUrl(null);
+    setReceiptUploadSuccess(false);
+    setReceiptError(null);
+  }
+  const orderId = paid?.orderId || liveOrderId;
+  const amount = paid ? paid.amount : liveAmount;
+  const totalPieces = paid ? paid.totalPieces : liveTotalPieces;
 
   if (!isOpen) return null;
 
@@ -188,6 +204,7 @@ export default function CheckoutPaymentModal({
   }
 
   async function handleMadePayment() {
+    setPaid({ orderId, amount, totalPieces });
     setIsSubmitting(true);
     try {
       const trimmedName = name.trim() || initialCustomer?.name || 'Customer';
