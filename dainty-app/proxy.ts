@@ -49,6 +49,15 @@ async function productPage(request: NextRequest) {
     if (!rows) return NextResponse.next(); // lookup failed: let the page decide
     if (rows.length === 0) return unavailable(404);
     if (rows.length === 1 && rows[0].is_active === false) return unavailable(410);
+    if (rows.length === 1) {
+      // Renamed products: an older address (old name, or a bare id) moves permanently to the current one
+      const current = productPath(rows[0]);
+      if (request.nextUrl.pathname !== current) {
+        const target = new URL(request.nextUrl.toString());
+        target.pathname = current;
+        return NextResponse.redirect(target, 301);
+      }
+    }
     return NextResponse.next();
   } catch {
     return NextResponse.next();
