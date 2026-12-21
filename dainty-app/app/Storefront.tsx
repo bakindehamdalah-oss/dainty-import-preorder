@@ -1820,6 +1820,21 @@ export default function StorefrontPage({
   // Custom item sourcing request modal state
   const [isRequestModalOpen, setIsRequestModalOpen] = useState(false);
   const [isHowItWorksOpen, setIsHowItWorksOpen] = useState(false);
+  // The floating WhatsApp button steps aside while the shopper scrolls so it never sits on top of prices.
+  const [isScrollingPage, setIsScrollingPage] = useState(false);
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const onScroll = () => {
+      setIsScrollingPage(true);
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(() => setIsScrollingPage(false), 700);
+    };
+    window.addEventListener('scroll', onScroll, { passive: true });
+    return () => {
+      window.removeEventListener('scroll', onScroll);
+      if (timer) clearTimeout(timer);
+    };
+  }, []);
   const [isCheckoutModalOpen, setIsCheckoutModalOpen] = useState(false);
   const [requestItemName, setRequestItemName] = useState('');
   const [requestOrderType, setRequestOrderType] = useState<'retail' | 'wholesale'>('wholesale');
@@ -3594,11 +3609,11 @@ decoding="async"
         href={buildDirectWhatsAppChatUrl()}
         target="_blank"
         rel="noopener noreferrer"
-        className="fixed bottom-20 sm:bottom-20 left-4 sm:left-6 z-40 flex items-center gap-2.5 rounded-full bg-[#25D366] px-3.5 py-2.5 sm:px-4 sm:py-2.5 text-white shadow-xl hover:bg-[#20ba59] transition-all transform hover:scale-105 active:scale-95 border-2 border-white/80 select-none"
+        className={`fixed bottom-[76px] sm:bottom-20 right-2 sm:right-auto sm:left-6 z-40 flex items-center gap-2.5 rounded-full bg-[#25D366] p-2 sm:px-4 sm:py-2.5 text-white shadow-lg hover:bg-[#20ba59] transition-all duration-300 transform hover:scale-105 active:scale-95 border-2 border-white/80 select-none ${isScrollingPage ? 'max-sm:translate-x-16 max-sm:opacity-0 max-sm:pointer-events-none' : ''}`}
         title="Chat with Dainty Import on WhatsApp"
         aria-label="Chat on WhatsApp"
       >
-        <WhatsAppIcon className="h-5 w-5 fill-white shrink-0" />
+        <WhatsAppIcon className="h-4 w-4 sm:h-5 sm:w-5 fill-white shrink-0" />
         <span className="text-xs font-bold sm:inline hidden">Chat on WhatsApp</span>
       </a>
 

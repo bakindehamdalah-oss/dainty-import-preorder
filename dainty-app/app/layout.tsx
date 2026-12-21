@@ -21,10 +21,8 @@ export const viewport: Viewport = {
 };
 
 export const metadata: Metadata = {
-  metadataBase: new URL(
-    process.env.NEXT_PUBLIC_SITE_URL ||
-    (process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : "https://preorder.daintyimport.com.ng")
-  ),
+  // Always the public domain, so shared links show the preview image (a Vercel deployment address asks for a login).
+  metadataBase: new URL("https://preorder.daintyimport.com.ng"),
   title: "Dainty Import | China Preorders & Sourcing",
   description:
     "Preorders from Chinese suppliers. Transparent air & sea cargo estimates, custom sizes and colors, and direct WhatsApp ordering.",

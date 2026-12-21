@@ -201,6 +201,46 @@ function pricingProblem(bulkOnly: boolean | undefined, wholesale: string, carton
   return null;
 }
 
+// Spots likely price typos (for example a wholesale price higher than retail). Returns warnings; saving is still allowed.
+function pricingWarnings(item: {
+  retailPrice?: string;
+  wholesalePrice?: string;
+  cartonPrice?: string;
+  estAirShipping?: string;
+  estSeaShipping?: string;
+  sizePrices?: SizePriceMap;
+  bulkOnly?: boolean;
+}): string[] {
+  const out: string[] = [];
+  const naira = (n: number) => `\u20a6${n.toLocaleString()}`;
+  const check = (label: string, r: number, w: number, c: number) => {
+    if (r > 0 && w > 0 && w > r) out.push(`${label}wholesale price (${naira(w)}) is higher than the retail price (${naira(r)}).`);
+    if (r > 0 && c > 0 && c > r) out.push(`${label}carton/bulk price (${naira(c)}) is higher than the retail price (${naira(r)}).`);
+    if (w > 0 && c > 0 && c > w) out.push(`${label}carton/bulk price (${naira(c)}) is higher than the wholesale price (${naira(w)}).`);
+  };
+  const r = item.bulkOnly ? 0 : Number(item.retailPrice) || 0;
+  check('The ', r, Number(item.wholesalePrice) || 0, Number(item.cartonPrice) || 0);
+  for (const [size, v] of Object.entries(item.sizePrices || {})) {
+    check(`Size ${size}: `, item.bulkOnly ? 0 : Number(v?.r) || 0, Number(v?.w) || 0, Number(v?.c) || 0);
+  }
+  const air = Number(item.estAirShipping) || 0;
+  const sea = Number(item.estSeaShipping) || 0;
+  if (air > 0 && sea > 0 && sea > air) out.push(`Sea shipping (${naira(sea)}) is higher than air shipping (${naira(air)}). Air is usually the more expensive option.`);
+  return out;
+}
+
+function PricingWarningsNote({ warnings }: { warnings: string[] }) {
+  if (warnings.length === 0) return null;
+  return (
+    <div role="alert" className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-[11px] text-amber-900 space-y-0.5">
+      <p className="font-bold">Please double-check these prices:</p>
+      {warnings.map((w) => (
+        <p key={w}>{w}</p>
+      ))}
+    </div>
+  );
+}
+
 function cleanProductDescription(description?: string | null): string {
   return (description || '')
     .replace(/<!--dainty_[\s\S]*?-->/g, '')
@@ -1595,6 +1635,20 @@ export default function AdminPage() {
       return;
     }
 
+    const warnedItems = itemsToPublish
+      .map((item) => ({ item, warnings: pricingWarnings(item) }))
+      .filter((x) => x.warnings.length > 0);
+    if (warnedItems.length > 0) {
+      const summary = warnedItems
+        .map((x) => `"${x.item.name || 'Item'}":\n- ${x.warnings.join('\n- ')}`)
+        .join('\n\n');
+      if (!window.confirm(`These prices look like they may be typos:\n\n${summary}\n\nPress OK to publish anyway, or Cancel to fix them.`)) {
+        setSavingBatch(false);
+        setErrorMsg('Publishing cancelled so you can check the highlighted prices.');
+        return;
+      }
+    }
+
     const badExtra = itemsToPublish.find((item) => incompleteExtra(item.extras));
     if (badExtra) {
       setSavingBatch(false);
@@ -1812,6 +1866,12 @@ export default function AdminPage() {
     if (editPricingProblem) {
       setSavingEdit(false);
       setErrorMsg(editPricingProblem);
+      return;
+    }
+    const editWarnings = pricingWarnings(editingProduct);
+    if (editWarnings.length > 0 && !window.confirm(`These prices look like they may be typos:\n\n- ${editWarnings.join('\n- ')}\n\nPress OK to save anyway, or Cancel to fix them.`)) {
+      setSavingEdit(false);
+      setErrorMsg('Saving cancelled so you can check the highlighted prices.');
       return;
     }
     if (incompleteExtra(editingProduct.extras)) {
@@ -2992,6 +3052,7 @@ export default function AdminPage() {
                       onCartonPriceChange={(v) => updateDraftItem(item.tempId, 'cartonPrice', v)}
                       onCartonMoqChange={(v) => updateDraftItem(item.tempId, 'cartonMoq', v)}
                     />
+                    <PricingWarningsNote warnings={pricingWarnings(sameForAll ? applySharedSpecsToList([item])[0] : item)} />
 
                     {/* Optional extras customers can add */}
                     <ProductAddOns compact extras={item.extras || []} onChange={(v) => updateDraftItem(item.tempId, 'extras', v)} />
@@ -4706,6 +4767,7 @@ export default function AdminPage() {
                   onCartonPriceChange={(v) => setEditingProduct({ ...editingProduct, cartonPrice: v })}
                   onCartonMoqChange={(v) => setEditingProduct({ ...editingProduct, cartonMoq: v })}
                 />
+                <PricingWarningsNote warnings={pricingWarnings(editingProduct)} />
 
                 {/* Optional extras customers can add */}
                 <ProductAddOns extras={editingProduct.extras} onChange={(v) => setEditingProduct({ ...editingProduct, extras: v })} />
