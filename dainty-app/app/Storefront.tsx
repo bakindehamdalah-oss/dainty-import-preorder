@@ -3609,7 +3609,7 @@ decoding="async"
         href={buildDirectWhatsAppChatUrl()}
         target="_blank"
         rel="noopener noreferrer"
-        className={`fixed bottom-[76px] sm:bottom-20 right-2 sm:right-auto sm:left-6 z-40 flex items-center gap-2.5 rounded-full bg-[#25D366] p-2 sm:px-4 sm:py-2.5 text-white shadow-lg hover:bg-[#20ba59] transition-all duration-300 transform hover:scale-105 active:scale-95 border-2 border-white/80 select-none ${isScrollingPage ? 'max-sm:translate-x-16 max-sm:opacity-0 max-sm:pointer-events-none' : ''}`}
+        className={`fixed bottom-[76px] sm:bottom-20 right-0 sm:right-auto sm:left-6 z-40 flex items-center gap-2.5 rounded-l-full rounded-r-none sm:rounded-full bg-[#25D366] py-2 pl-2 pr-1.5 sm:px-4 sm:py-2.5 text-white shadow-lg hover:bg-[#20ba59] transition-all duration-300 transform sm:hover:scale-105 active:scale-95 border-2 border-r-0 sm:border-r-2 border-white/80 select-none ${isScrollingPage ? 'max-sm:translate-x-16 max-sm:opacity-0 max-sm:pointer-events-none' : ''}`}
         title="Chat with Dainty Import on WhatsApp"
         aria-label="Chat on WhatsApp"
       >
