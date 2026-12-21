@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
 import {
   AlertCircle,
@@ -10,6 +10,7 @@ import {
   CreditCard,
   ExternalLink,
   FileText,
+  Mail,
   MapPin,
   MessageCircle,
   Phone,
@@ -21,6 +22,7 @@ import {
 } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
 import { submitOrderPayment } from '../../lib/orderApi';
+import { fetchCheckoutDetails } from '../../lib/wishlist';
 import { uploadAndSavePaymentReceipt } from '../../lib/receiptUpload';
 import { WhatsAppIcon } from './WhatsAppIcon';
 
@@ -28,6 +30,7 @@ export type CustomerInfo = {
   name: string;
   phone: string;
   location: string;
+  email?: string;
   address?: string;
   city?: string;
 };
@@ -95,6 +98,30 @@ export default function CheckoutPaymentModal({
     return '';
   });
 
+  const [email, setEmail] = useState(() => {
+    if (initialCustomer?.email) return initialCustomer.email;
+    if (typeof window !== 'undefined') {
+      return localStorage.getItem('dainty_customer_email') || '';
+    }
+    return '';
+  });
+
+  // Signed in with email: fill in the details saved on the account (any device)
+  useEffect(() => {
+    if (!isOpen) return;
+    let active = true;
+    fetchCheckoutDetails().then((saved) => {
+      if (!active || !saved) return;
+      setName((v) => v || saved.name);
+      setPhone((v) => v || saved.phone);
+      setLocation((v) => v || saved.location);
+      setEmail((v) => v || saved.email);
+    });
+    return () => {
+      active = false;
+    };
+  }, [isOpen]);
+
   const [formError, setFormError] = useState<string | null>(null);
   const [copiedAcc, setCopiedAcc] = useState(false);
   const [copiedRef, setCopiedRef] = useState(false);
@@ -130,6 +157,7 @@ export default function CheckoutPaymentModal({
     const trimmedName = name.trim();
     const trimmedPhone = phone.trim();
     const trimmedLoc = location.trim();
+    const trimmedEmail = email.trim().toLowerCase();
 
     if (!trimmedName) {
       setFormError('Please enter your full name.');
@@ -143,6 +171,10 @@ export default function CheckoutPaymentModal({
       setFormError('Please enter your delivery location (e.g. Ikeja, Lagos).');
       return null;
     }
+    if (!trimmedEmail || trimmedEmail.length > 120 || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(trimmedEmail)) {
+      setFormError('Please enter a valid email address. Sign in with it later to see your orders on any device.');
+      return null;
+    }
 
     setFormError(null);
 
@@ -152,6 +184,7 @@ export default function CheckoutPaymentModal({
         localStorage.setItem('dainty_customer_name', trimmedName);
         localStorage.setItem('dainty_customer_phone', trimmedPhone);
         localStorage.setItem('dainty_customer_location', trimmedLoc);
+        localStorage.setItem('dainty_customer_email', trimmedEmail);
       } catch (e) {
         // ignore storage errors
       }
@@ -162,6 +195,7 @@ export default function CheckoutPaymentModal({
       phone: trimmedPhone,
       location: trimmedLoc,
       address: trimmedLoc,
+      email: trimmedEmail,
     };
   }
 
@@ -216,6 +250,7 @@ export default function CheckoutPaymentModal({
         phone: trimmedPhone,
         location: trimmedLoc,
         address: trimmedLoc,
+        email: email.trim().toLowerCase() || initialCustomer?.email || '',
       };
 
       const updateData = {
@@ -390,6 +425,29 @@ export default function CheckoutPaymentModal({
                     placeholder="e.g. 08012345678"
                     className="w-full rounded-xl border border-stone-300 bg-white px-3.5 py-2.5 text-xs sm:text-sm text-stone-900 focus:border-[#fa9d26] focus:outline-hidden"
                   />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-stone-700 mb-1 flex items-center gap-1">
+                    <Mail className="h-3.5 w-3.5 text-[#fa9d26]" />
+                    <span>Email Address</span>
+                    <span className="text-red-500">*</span>
+                  </label>
+                  <input
+                    type="email"
+                    value={email}
+                    onChange={(e) => {
+                      setEmail(e.target.value);
+                      if (formError) setFormError(null);
+                    }}
+                    placeholder="e.g. you@example.com"
+                    autoComplete="email"
+                    inputMode="email"
+                    className="w-full rounded-xl border border-stone-300 bg-white px-3.5 py-2.5 text-xs sm:text-sm text-stone-900 focus:border-[#fa9d26] focus:outline-hidden"
+                  />
+                  <p className="text-[10px] text-stone-400 mt-1">
+                    Sign in with this email in My Account to see your orders on any device.
+                  </p>
                 </div>
 
                 <div>

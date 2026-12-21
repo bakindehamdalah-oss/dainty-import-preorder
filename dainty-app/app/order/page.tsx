@@ -3,7 +3,7 @@
 import React, { useEffect, useState, useMemo } from 'react';
 import Link from 'next/link';
 import { supabase } from '../../lib/supabase';
-import { fetchOrderById, updateOrderCustomer } from '../../lib/orderApi';
+import { fetchOrderById, updateOrderCustomer, saveOrderEmail } from '../../lib/orderApi';
 import CheckoutPaymentModal, { CustomerInfo } from '../components/CheckoutPaymentModal';
 import { WhatsAppIcon } from '../components/WhatsAppIcon';
 import {
@@ -868,6 +868,7 @@ export default function OrderCatalogPage() {
                 phone: cust.phone,
                 address: cust.location || cust.address,
               });
+              if (cust.email) await saveOrderEmail(order.id, cust.email);
 
               setOrder((prev) =>
                 prev

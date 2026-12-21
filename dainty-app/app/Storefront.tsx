@@ -4,7 +4,7 @@ import Link from 'next/link';
 
 import React, { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { supabase } from '../lib/supabase';
-import { fetchOrderById, saveCustomerOrder } from '../lib/orderApi';
+import { fetchOrderById, saveCustomerOrder, saveOrderEmail } from '../lib/orderApi';
 import { getShippingBatch } from '../lib/shippingBatches';
 import CheckoutPaymentModal, { CustomerInfo } from './components/CheckoutPaymentModal';
 import {
@@ -76,7 +76,7 @@ import {
   startingTier,
   TIER_LABEL,
 } from '../lib/productPricing';
-import { claimOrderForAccount } from '../lib/wishlist';
+import { claimOrderForAccount, saveCheckoutDetails } from '../lib/wishlist';
 import { extraLineId, getProductExtras, isExtraLineId, parseExtraLineId, ProductExtra } from '../lib/productExtras';
 
 type StoreSettings = {
@@ -2581,6 +2581,15 @@ export default function StorefrontPage({
       } else {
         // Signed-in customers: keep this order on their account
         claimOrderForAccount(orderId, orderRecord.customer_phone);
+        // Keep the checkout email with the order, and the details on the signed-in account
+        if (customer?.email) await saveOrderEmail(orderId, customer.email);
+        if (customer) {
+          void saveCheckoutDetails({
+            name: customer.name,
+            phone: customer.phone,
+            location: customer.location || customer.address || '',
+          });
+        }
       }
     } catch (err) {
       console.error('Supabase preorders notice:', err);

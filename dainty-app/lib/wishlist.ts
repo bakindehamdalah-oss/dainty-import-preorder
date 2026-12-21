@@ -493,6 +493,40 @@ export async function updateAccountProfile(input: { name: string; location: stri
   applyMe(data as MeResponse);
 }
 
+export type CheckoutDetails = { name: string; phone: string; location: string; email: string };
+
+/** Name, phone, location and email saved on the signed-in email account (null when not signed in). */
+export async function fetchCheckoutDetails(): Promise<CheckoutDetails | null> {
+  if (typeof window === 'undefined') return null;
+  const token = getToken(false);
+  if (!token) return null;
+  try {
+    const { data, error } = await supabase.rpc('account_checkout_details', { p_token: token });
+    if (error || !data) return null;
+    const d = data as Partial<CheckoutDetails>;
+    return { name: d.name || '', phone: d.phone || '', location: d.location || '', email: d.email || '' };
+  } catch {
+    return null;
+  }
+}
+
+/** Remember the checkout details on the signed-in email account, for checkout on any device. */
+export async function saveCheckoutDetails(input: { name: string; phone: string; location: string }) {
+  if (typeof window === 'undefined') return;
+  const token = getToken(false);
+  if (!token) return;
+  try {
+    await supabase.rpc('account_save_checkout_details', {
+      p_token: token,
+      p_name: input.name,
+      p_phone: input.phone,
+      p_location: input.location,
+    });
+  } catch {
+    /* not signed in or not set up yet: nothing to save */
+  }
+}
+
 /** Orders saved to this device's account, plus orders for its confirmed phone number. */
 export async function fetchAccountOrders<T = Record<string, unknown>>(): Promise<T[]> {
   const token = getToken(false);

@@ -79,6 +79,17 @@ export async function saveCustomerOrder(record: Row): Promise<{ error: DbError }
   return { error };
 }
 
+/** Keep the email entered at checkout with this order (shows the order in My Account for that email). */
+export async function saveOrderEmail(id: string, email: string): Promise<void> {
+  const clean = (email || '').trim().toLowerCase();
+  if (!id || !clean) return;
+  try {
+    await supabase.rpc('set_preorder_email', { p_id: cleanId(id), p_email: clean });
+  } catch {
+    /* checkout carries on even if this can't be saved */
+  }
+}
+
 /** Mark an order as paid by the customer (awaiting Dainty confirmation), optionally with a receipt. */
 export async function submitOrderPayment(
   id: string,
