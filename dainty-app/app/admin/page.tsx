@@ -14,7 +14,7 @@ import { buildMaterialMetaTag, getMaterial, MAX_MATERIAL_LENGTH } from '../../li
 import { buildDisplayNameMetaTag, getDisplayName, MAX_DISPLAY_NAME_LENGTH } from '../../lib/productDisplayName';
 import { buildSizeChartMetaTag, emptySizeChartDraft, getSizeChart, hasSizeChartDraft, SizeChartDraft, sizeChartToDraft } from '../../lib/sizeChart';
 import { buildExtrasMetaTag, ExtraDraft, extrasToDrafts, getProductExtras, incompleteExtra } from '../../lib/productExtras';
-import { buildPricingMetaTags, getCartonPricing, getSizePrices, isBulkOnly, SizePriceMap } from '../../lib/productPricing';
+import { buildPricingMetaTags, getAdminSizeEntries, getCartonPricing, isBulkOnly, SizePriceMap } from '../../lib/productPricing';
 import { compressImageFiles } from '../../lib/imageCompressor';
 import { getShippingBatch, getNextBatchName } from '../../lib/shippingBatches';
 import { Session } from '@supabase/supabase-js';
@@ -226,6 +226,12 @@ function pricingWarnings(item: {
   const air = Number(item.estAirShipping) || 0;
   const sea = Number(item.estSeaShipping) || 0;
   if (air > 0 && sea > 0 && sea > air) out.push(`Sea shipping (${naira(sea)}) is higher than air shipping (${naira(air)}). Air is usually the more expensive option.`);
+  for (const [size, v] of Object.entries(item.sizePrices || {})) {
+    const sa = air > 0 ? Number(v?.a) || air : 0;
+    const ss = sea > 0 ? Number(v?.s) || sea : 0;
+    if (!v?.a && !v?.s) continue;
+    if (sa > 0 && ss > 0 && ss > sa) out.push(`Size ${size}: sea shipping (${naira(ss)}) is higher than air shipping (${naira(sa)}). Air is usually the more expensive option.`);
+  }
   return out;
 }
 
@@ -1717,6 +1723,8 @@ export default function AdminPage() {
         sizes: sizesList,
         cartonPrice: item.cartonPrice,
         cartonMoq: item.cartonMoq,
+        airFee,
+        seaFee,
       });
       if (pricingTags) descText = `${descText}\n${pricingTags}`;
       const extrasTag = buildExtrasMetaTag(item.extras);
@@ -1838,7 +1846,7 @@ export default function AdminPage() {
       imageUrl: p.image_url || allImages[0] || '',
       images: allImages,
       bulkOnly: isBulkOnly(p),
-      sizePrices: getSizePrices(p),
+      sizePrices: getAdminSizeEntries(p),
       cartonPrice: carton ? String(carton.price) : '',
       cartonMoq: carton ? String(carton.moq) : '',
       extras: extrasToDrafts(getProductExtras(p)),
@@ -1922,6 +1930,8 @@ export default function AdminPage() {
       sizes: sizesList,
       cartonPrice: editingProduct.cartonPrice,
       cartonMoq: editingProduct.cartonMoq,
+      airFee,
+      seaFee,
     });
     if (pricingTags) descText = `${descText}\n${pricingTags}`;
     const extrasTag = buildExtrasMetaTag(editingProduct.extras);
@@ -2817,6 +2827,8 @@ export default function AdminPage() {
                   sizePrices={sharedSizePrices}
                   cartonPrice={sharedCartonPrice}
                   cartonMoq={sharedCartonMoq}
+                  airFee={sharedAirShipping}
+                  seaFee={sharedSeaShipping}
                   onBulkOnlyChange={handleSharedBulkOnlyChange}
                   onSizePricesChange={handleSharedSizePricesChange}
                   onCartonPriceChange={handleSharedCartonPriceChange}
@@ -3047,6 +3059,8 @@ export default function AdminPage() {
                       sizePrices={item.sizePrices || {}}
                       cartonPrice={sameForAll && sharedCartonPrice !== '' ? sharedCartonPrice : item.cartonPrice || ''}
                       cartonMoq={sameForAll && sharedCartonMoq !== '' ? sharedCartonMoq : item.cartonMoq || ''}
+                      airFee={sameForAll && sharedAirShipping !== '' ? sharedAirShipping : item.estAirShipping}
+                      seaFee={sameForAll && sharedSeaShipping !== '' ? sharedSeaShipping : item.estSeaShipping}
                       onBulkOnlyChange={(v) => updateDraftItem(item.tempId, 'bulkOnly', v)}
                       onSizePricesChange={(v) => updateDraftItem(item.tempId, 'sizePrices', v)}
                       onCartonPriceChange={(v) => updateDraftItem(item.tempId, 'cartonPrice', v)}
@@ -4762,6 +4776,8 @@ export default function AdminPage() {
                   sizePrices={editingProduct.sizePrices}
                   cartonPrice={editingProduct.cartonPrice}
                   cartonMoq={editingProduct.cartonMoq}
+                  airFee={editingProduct.estAirShipping}
+                  seaFee={editingProduct.estSeaShipping}
                   onBulkOnlyChange={(v) => setEditingProduct({ ...editingProduct, bulkOnly: v })}
                   onSizePricesChange={(v) => setEditingProduct({ ...editingProduct, sizePrices: v })}
                   onCartonPriceChange={(v) => setEditingProduct({ ...editingProduct, cartonPrice: v })}

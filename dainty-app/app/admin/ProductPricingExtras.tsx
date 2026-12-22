@@ -26,6 +26,8 @@ export default function ProductPricingExtras({
   onSizePricesChange,
   onCartonPriceChange,
   onCartonMoqChange,
+  airFee = '',
+  seaFee = '',
   compact = false,
 }: {
   sizesText: string;
@@ -38,6 +40,9 @@ export default function ProductPricingExtras({
   onSizePricesChange: (v: SizePriceMap) => void;
   onCartonPriceChange: (v: string) => void;
   onCartonMoqChange: (v: string) => void;
+  /** The product's own air / sea fee; sizes can only change a method the product offers. */
+  airFee?: string;
+  seaFee?: string;
   compact?: boolean;
 }) {
   const sizes = splitSizes(sizesText);
@@ -47,13 +52,16 @@ export default function ProductPricingExtras({
   const hasCarton = cartonPriceNum > 0 && cartonMoqNum > 0;
   const cartonHalf = (cartonPriceNum > 0) !== (cartonMoqNum > 0);
 
-  function setPrice(size: string, field: 'r' | 'w' | 'c', raw: string) {
+  const airOn = (Number(airFee) || 0) > 0;
+  const seaOn = (Number(seaFee) || 0) > 0;
+
+  function setPrice(size: string, field: 'r' | 'w' | 'c' | 'a' | 's', raw: string) {
     const next: SizePriceMap = { ...sizePrices };
     const entry = { ...(next[size] || {}) };
     const n = Number(raw);
     if (raw.trim() === '' || !Number.isFinite(n) || n <= 0) delete entry[field];
     else entry[field] = n;
-    if (entry.r || entry.w || entry.c) next[size] = entry;
+    if (entry.r || entry.w || entry.c || entry.a || entry.s) next[size] = entry;
     else delete next[size];
     onSizePricesChange(next);
   }
@@ -177,6 +185,58 @@ export default function ProductPricingExtras({
                       className="w-full rounded-md border border-amber-300 bg-amber-50/40 px-2 py-1 text-[11px]"
                     />
                   )}
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {sizes.length > 0 && (
+        <div className="border-t border-stone-100 pt-2.5">
+          <div className={`flex items-center justify-between ${text}`}>
+            <span className="font-bold text-stone-800">Shipping per size (optional)</span>
+            <span className="text-[10px] text-stone-400">Leave blank to use the main shipping fee</span>
+          </div>
+          <p className="mt-1 text-[10px] text-stone-500">
+            Estimated shipping per piece for sizes that cost more or less to ship.
+            {!airOn || !seaOn
+              ? ` Sizes can only use ${!airOn && !seaOn ? 'air or sea' : !airOn ? 'air' : 'sea'} shipping if you set the main ${!airOn && !seaOn ? 'air and sea fees' : !airOn ? 'air fee' : 'sea fee'} above.`
+              : ''}
+          </p>
+          <div className="mt-1.5 space-y-1.5">
+            <div className="grid grid-cols-[1fr_1fr_1fr] gap-1.5 text-[10px] font-semibold text-stone-500">
+              <span>Size</span>
+              <span>{airOn ? 'Air (₦/pc)' : 'Air (not offered)'}</span>
+              <span>{seaOn ? 'Sea (₦/pc)' : 'Sea (not offered)'}</span>
+            </div>
+            {sizes.map((size) => {
+              const entry = sizePrices[size] || {};
+              return (
+                <div key={size} className="grid grid-cols-[1fr_1fr_1fr] items-center gap-1.5">
+                  <span className="truncate text-[11px] font-semibold text-stone-800" title={size}>{size}</span>
+                  <input
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    aria-label={`Air shipping for ${size}`}
+                    value={airOn ? entry.a ?? '' : ''}
+                    disabled={!airOn}
+                    onChange={(e) => setPrice(size, 'a', e.target.value)}
+                    placeholder={airOn ? `Main ${airFee}` : 'No air'}
+                    className="w-full rounded-md border border-sky-300 bg-sky-50/40 px-2 py-1 text-[11px] disabled:border-stone-200 disabled:bg-stone-100 disabled:text-stone-400"
+                  />
+                  <input
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    aria-label={`Sea shipping for ${size}`}
+                    value={seaOn ? entry.s ?? '' : ''}
+                    disabled={!seaOn}
+                    onChange={(e) => setPrice(size, 's', e.target.value)}
+                    placeholder={seaOn ? `Main ${seaFee}` : 'No sea'}
+                    className="w-full rounded-md border border-teal-300 bg-teal-50/40 px-2 py-1 text-[11px] disabled:border-stone-200 disabled:bg-stone-100 disabled:text-stone-400"
+                  />
                 </div>
               );
             })}

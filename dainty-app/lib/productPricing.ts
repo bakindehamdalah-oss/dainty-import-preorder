@@ -4,6 +4,10 @@
 //  <!--dainty_bulk_only:1-->                         item is sold in bulk only: only Wholesale and Carton/Bulk prices apply
 //  <!--dainty_carton:{"p":1200,"q":100}-->            optional Carton/Bulk price per piece (p) from q pieces of this item
 //  <!--dainty_size_prices:{"S":{"r":5000,"w":4500,"c":4000}}-->  optional price per size (retail / wholesale / carton)
+//  <!--dainty_size_ship:{"XL":{"a":2000,"s":800}}-->           optional estimated shipping per piece per size (air / sea)
+//
+// A size's shipping fee only replaces the product's own fee for a method the product offers
+// (a product with no air fee is never shipped by air, whatever a size says).
 //
 // Prices are chosen automatically from the quantity in the cart:
 //   below the wholesale MOQ -> Retail, from the wholesale MOQ -> Wholesale, from the carton MOQ -> Carton/Bulk.
@@ -11,7 +15,8 @@
 // Products without these tags behave as normal retail items.
 
 export type PriceTier = 'retail' | 'wholesale' | 'carton';
-export type SizePriceEntry = { r?: number; w?: number; c?: number };
+// r/w/c = prices. a/s = estimated air/sea shipping per piece (kept in their own tag, never used for pricing).
+export type SizePriceEntry = { r?: number; w?: number; c?: number; a?: number; s?: number };
 export type SizePriceMap = Record<string, SizePriceEntry>;
 export type CartonPricing = { price: number; moq: number };
 
@@ -23,6 +28,7 @@ type PricedProduct = {
 
 const BULK_RE = /<!--dainty_bulk_only:(1|true)-->/;
 const SIZE_PRICES_RE = /<!--dainty_size_prices:([\s\S]*?)-->/;
+const SIZE_SHIP_RE = /<!--dainty_size_ship:([\s\S]*?)-->/;
 const CARTON_RE = /<!--dainty_carton:([\s\S]*?)-->/;
 
 export const TIER_LABEL: Record<PriceTier, string> = {
@@ -86,6 +92,60 @@ export function getSizePrices(product: PricedProduct | null | undefined): SizePr
   } catch {
     return {};
   }
+}
+
+/** Optional estimated shipping per size: { size: { a: air, s: sea } }. */
+export function getSizeShipping(product: PricedProduct | null | undefined): Record<string, { a?: number; s?: number }> {
+  const d = product?.description;
+  if (!d) return {};
+  const m = d.match(SIZE_SHIP_RE);
+  if (!m) return {};
+  try {
+    const parsed = JSON.parse(m[1]);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+    const out: Record<string, { a?: number; s?: number }> = {};
+    for (const [size, val] of Object.entries(parsed as Record<string, unknown>)) {
+      if (!size.trim() || !val || typeof val !== 'object') continue;
+      const v = val as Record<string, unknown>;
+      const a = positive(v.a);
+      const sea = positive(v.s);
+      if (a || sea) out[size.trim()] = { ...(a ? { a } : {}), ...(sea ? { s: sea } : {}) };
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+/** Size prices and size shipping together, for the admin editor. */
+export function getAdminSizeEntries(product: PricedProduct | null | undefined): SizePriceMap {
+  const out: SizePriceMap = {};
+  for (const [k, v] of Object.entries(getSizePrices(product))) out[k] = { ...v };
+  for (const [k, v] of Object.entries(getSizeShipping(product))) out[k] = { ...(out[k] || {}), ...v };
+  return out;
+}
+
+/**
+ * Estimated air/sea shipping per piece for a size. `base` is the product's own fees.
+ * A size fee only applies to a method the product offers; otherwise the product fee is used.
+ */
+export function applySizeShipping(
+  product: PricedProduct | null | undefined,
+  base: { air: number; sea: number },
+  size?: string | null
+): { air: number; sea: number } {
+  if (!size) return base;
+  const map = getSizeShipping(product);
+  let entry = map[size];
+  if (!entry) {
+    const key = normSize(size);
+    for (const [k, v] of Object.entries(map)) if (normSize(k) === key) { entry = v; break; }
+  }
+  if (!entry) return base;
+  return {
+    air: base.air > 0 && entry.a ? entry.a : base.air,
+    sea: base.sea > 0 && entry.s ? entry.s : base.sea,
+  };
 }
 
 export function hasSizePrices(product: PricedProduct | null | undefined): boolean {
@@ -206,6 +266,9 @@ export function buildPricingMetaTags(opts: {
   sizes: string[];
   cartonPrice?: string | number | null;
   cartonMoq?: string | number | null;
+  /** Product's own fees; a size fee is only kept for a method the product offers. */
+  airFee?: number;
+  seaFee?: number;
 }): string {
   const tags: string[] = [];
   if (opts.bulkOnly) tags.push('<!--dainty_bulk_only:1-->');
@@ -226,6 +289,18 @@ export function buildPricingMetaTags(opts: {
   if (Object.keys(clean).length > 0) {
     // JSON never contains "--" from numbers/keys unless a size name does; neutralise it to keep the comment valid.
     tags.push(`<!--dainty_size_prices:${JSON.stringify(clean).replace(/--/g, '-\\u002d')}-->`);
+  }
+  const airOn = Number(opts.airFee) > 0;
+  const seaOn = Number(opts.seaFee) > 0;
+  const ship: Record<string, { a?: number; s?: number }> = {};
+  for (const [size, entry] of Object.entries(opts.sizePrices || {})) {
+    if (!allowed.has(normSize(size))) continue;
+    const a = airOn ? positive(entry?.a) : undefined;
+    const sea = seaOn ? positive(entry?.s) : undefined;
+    if (a || sea) ship[size.trim()] = { ...(a ? { a } : {}), ...(sea ? { s: sea } : {}) };
+  }
+  if (Object.keys(ship).length > 0) {
+    tags.push(`<!--dainty_size_ship:${JSON.stringify(ship).replace(/--/g, '-\\u002d')}-->`);
   }
   return tags.join('\n');
 }

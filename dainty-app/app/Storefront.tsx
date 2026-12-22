@@ -64,6 +64,7 @@ function cartLineText(product: Parameters<typeof cartLineLabel>[0]): string {
   return l.code ? `${l.name} (${l.code})` : l.name;
 }
 import {
+  applySizeShipping,
   getCartonPricing,
   getPriceRange,
   getUnitPrice,
@@ -661,6 +662,7 @@ function MatrixOrderModal({
   // Determine list of displayed variants
   const displayedColors = colors.length > 0 ? (activeColorTab === 'All' ? colors : [activeColorTab]) : [null];
   const displayedSizes = sizes.length > 0 ? sizes : [null];
+  const shipRange = getShippingFeeRange(product, displayedSizes);
 
   return (
     <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/75 p-0 sm:p-5 backdrop-blur-xs">
@@ -694,14 +696,14 @@ function MatrixOrderModal({
                 {productTitle}
               </h2>
               <div className="text-[11px] flex flex-wrap items-center gap-x-1.5 gap-y-0.5 mt-0.5">
-                {getProductShippingFees(product).air > 0 ? (
-                  <span className="text-stone-600">Air: ₦{getProductShippingFees(product).air.toLocaleString()}</span>
+                {shipRange.air[0] > 0 ? (
+                  <span className="text-stone-600">Air: {feeRangeText(shipRange.air)}</span>
                 ) : (
                   <span className="text-red-600 font-medium">Can&apos;t be shipped by air</span>
                 )}
                 <span className="text-stone-300">•</span>
-                {getProductShippingFees(product).sea > 0 ? (
-                  <span className="text-stone-600">Sea: ₦{getProductShippingFees(product).sea.toLocaleString()}</span>
+                {shipRange.sea[0] > 0 ? (
+                  <span className="text-stone-600">Sea: {feeRangeText(shipRange.sea)}</span>
                 ) : (
                   <span className="text-red-600 font-medium">Can&apos;t be shipped by sea</span>
                 )}
@@ -981,8 +983,24 @@ function MatrixOrderModal({
 }
 
 
+// Estimated air/sea shipping per piece, using the selected size's own fee when it has one.
+function getProductShippingFees(product: Product, size?: string | null): { air: number; sea: number } {
+  return applySizeShipping(product, getBaseShippingFees(product), size);
+}
+
+// Lowest and highest fee across sizes, for places where no size is picked yet.
+function getShippingFeeRange(product: Product, sizes: (string | null)[]): { air: [number, number]; sea: [number, number] } {
+  const list = (sizes.length > 0 ? sizes : [null]).map((sz) => getProductShippingFees(product, sz));
+  const range = (k: 'air' | 'sea'): [number, number] => [Math.min(...list.map((f) => f[k])), Math.max(...list.map((f) => f[k]))];
+  return { air: range('air'), sea: range('sea') };
+}
+
+function feeRangeText([min, max]: [number, number]): string {
+  return min === max ? `₦${min.toLocaleString()}` : `₦${min.toLocaleString()} – ₦${max.toLocaleString()}`;
+}
+
 // Resolve each shipping method independently; blank or zero never falls back to the other method.
-function getProductShippingFees(product: Product): { air: number; sea: number } {
+function getBaseShippingFees(product: Product): { air: number; sea: number } {
   if (product.description) {
     const airMatch = product.description.match(/<!--dainty_ship_air:([0-9]+(?:\.[0-9]+)?)-->/);
     const seaMatch = product.description.match(/<!--dainty_ship_sea:([0-9]+(?:\.[0-9]+)?)-->/);
@@ -1366,7 +1384,7 @@ const ProductCard = React.memo(function ProductCard({
     }
   }
 
-  const { air: airFee, sea: seaFee } = getProductShippingFees(product);
+  const { air: airFee, sea: seaFee } = getProductShippingFees(product, selectedSize);
   const hasAir = airFee > 0;
   const hasSea = seaFee > 0;
 
@@ -2352,11 +2370,11 @@ export default function StorefrontPage({
   // A method is unavailable if any item in the cart has a blank or zero estimate for it.
   // Keep the customer's selected method unchanged; never silently switch to the other method.
   const cartHasSeaOnlyItems = useMemo(() => {
-    return cart.some((item) => !isExtraLineId(item.product.id) && getProductShippingFees(item.product).air <= 0);
+    return cart.some((item) => !isExtraLineId(item.product.id) && getProductShippingFees(item.product, item.selectedSize).air <= 0);
   }, [cart]);
 
   const cartHasAirOnlyItems = useMemo(() => {
-    return cart.some((item) => !isExtraLineId(item.product.id) && getProductShippingFees(item.product).sea <= 0);
+    return cart.some((item) => !isExtraLineId(item.product.id) && getProductShippingFees(item.product, item.selectedSize).sea <= 0);
   }, [cart]);
 
   const cartHasUnavailableSelectedMethod =
@@ -2474,7 +2492,7 @@ export default function StorefrontPage({
   // Shipping fees purely based on per-item estimate, NO weight calculation
   const estimatedShipping = useMemo(() => {
     return cart.reduce((sum, item) => {
-      const { air: airFee, sea: seaFee } = getProductShippingFees(item.product);
+      const { air: airFee, sea: seaFee } = getProductShippingFees(item.product, item.selectedSize);
       const perItemFee = shippingMethod === 'air' ? airFee : seaFee;
       return sum + perItemFee * item.quantity;
     }, 0);
@@ -2532,8 +2550,8 @@ export default function StorefrontPage({
       selectedSize: i.selectedSize || null,
       selectedColor: i.selectedColor || null,
       selectedImage: i.selectedImage || i.product.image_url || (i.product.images && i.product.images[0]) || null,
-      estShippingAir: getProductShippingFees(i.product).air,
-      estShippingSea: getProductShippingFees(i.product).sea,
+      estShippingAir: getProductShippingFees(i.product, i.selectedSize).air,
+      estShippingSea: getProductShippingFees(i.product, i.selectedSize).sea,
       ...(isExtraLineId(i.product.id)
         ? { isExtra: true, extraOf: parseExtraLineId(i.product.id)?.productId || null }
         : {}),
@@ -3458,7 +3476,7 @@ decoding="async"
                 const lineTier = getLineTier(item);
                 const unitPrice = getUnitPrice(item.product, lineTier, item.selectedSize) || 0;
                 const tierHint = getNextTierHint(item);
-                const fees = getProductShippingFees(item.product);
+                const fees = getProductShippingFees(item.product, item.selectedSize);
                 const isExtra = isExtraLineId(item.product.id);
                 const unavailable = !isExtra && (shippingMethod === 'air' ? !(fees.air > 0) : !(fees.sea > 0));
                 const bulkTag = lineTier !== 'retail' ? TIER_LABEL[lineTier] : null;
