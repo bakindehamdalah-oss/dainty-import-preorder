@@ -10,6 +10,8 @@ import SocialPublishing from './SocialPublishing';
 import ProductPricingExtras from './ProductPricingExtras';
 import ProductAddOns from './ProductAddOns';
 import ProductSizeChart from './ProductSizeChart';
+import { clearPendingImport, ImportedDraft, readPendingImport, SendToDaintySetup, SourceImportPanel } from './SourceImport';
+import type { SourceImportPayload } from '../../lib/sourceImport';
 import { buildMaterialMetaTag, getMaterial, MAX_MATERIAL_LENGTH } from '../../lib/productMaterial';
 import { buildDisplayNameMetaTag, getDisplayName, MAX_DISPLAY_NAME_LENGTH } from '../../lib/productDisplayName';
 import { buildSizeChartMetaTag, emptySizeChartDraft, getSizeChart, hasSizeChartDraft, SizeChartDraft, sizeChartToDraft } from '../../lib/sizeChart';
@@ -468,6 +470,54 @@ export default function AdminPage() {
   const [sharedSizePrices, setSharedSizePrices] = useState<SizePriceMap>({});
   const [sharedCartonPrice, setSharedCartonPrice] = useState('');
   const [sharedCartonMoq, setSharedCartonMoq] = useState('');
+  const [sourceImport, setSourceImport] = useState<SourceImportPayload | null>(null);
+
+  // "Send to Dainty" bookmark: picks up a product sent from a supplier page and opens Add Product.
+  useEffect(() => {
+    const t = window.setTimeout(() => {
+      const pending = readPendingImport();
+      if (pending) {
+        setSourceImport(pending);
+        setAdminActiveTab('upload');
+        setNavTarget('add-product');
+      }
+    }, 0);
+    return () => window.clearTimeout(t);
+  }, []);
+
+  function handleCreateImportedDraft(draft: ImportedDraft) {
+    const selCat = categories.find((c) => c.id === selectedCategoryId);
+    const defaultScope = selCat?.moq_scope === 'category' ? 'category' : 'item';
+    const categoryMoq = defaultScope === 'category' && Number(selCat?.wholesale_moq) > 0 ? String(selCat?.wholesale_moq) : '';
+    const defaultMoq = sharedMoq.trim() !== '' ? sharedMoq.trim() : (categoryMoq || '1');
+    const [main, ...rest] = draft.imageUrls;
+    const newItem: DraftPhotoItem = {
+      tempId: `${Date.now()}-${Math.random().toString(36).substring(2, 7)}`,
+      name: draft.name || 'Imported product',
+      size: draft.size,
+      colors: draft.colors,
+      retailPrice: sameForAll ? sharedRetail : '',
+      wholesalePrice: sameForAll ? sharedWholesale : '',
+      moq: sameForAll ? (sharedMoq || defaultMoq) : defaultMoq,
+      moqScope: sameForAll ? sharedMoqScope : defaultScope,
+      estAirShipping: sameForAll ? sharedAirShipping : '',
+      estSeaShipping: sameForAll ? sharedSeaShipping : '',
+      imageUrl: main,
+      additionalImages: rest,
+      description: sameForAll ? sharedDescription : '',
+      bulkOnly: sameForAll ? sharedBulkOnly : false,
+      sizePrices: sameForAll ? sharedSizePrices : {},
+      cartonPrice: sameForAll ? sharedCartonPrice : '',
+      cartonMoq: sameForAll ? sharedCartonMoq : '',
+      extras: sameForAll ? sharedExtras : [],
+      sizeChart: sameForAll ? sharedSizeChart : emptySizeChartDraft(),
+      material: sameForAll ? sharedMaterial : '',
+      displayName: '',
+    };
+    setDraftItems((prev) => [...prev, newItem]);
+    clearPendingImport();
+    setStatusMsg(`Created 1 product draft with ${draft.imageUrls.length} imported photo(s). Review it below before publishing.`);
+  }
 
   // Auto-sync MOQ and scope from selected category
   useEffect(() => {
@@ -2370,6 +2420,14 @@ export default function AdminPage() {
         {/* TAB 1: UPLOAD PRODUCTS */}
         {adminActiveTab === 'upload' && (
           <div className="space-y-6">
+            {sourceImport && (
+              <SourceImportPanel
+                payload={sourceImport}
+                disabled={uploadingPhotos || savingBatch}
+                onCreate={handleCreateImportedDraft}
+                onClose={() => { clearPendingImport(); setSourceImport(null); }}
+              />
+            )}
             {/* Categories Section */}
             <section id="upload" className="rounded-2xl border border-stone-200 bg-white p-5 shadow-xs space-y-4">
           <div className="flex items-center justify-between">
@@ -2856,6 +2914,9 @@ export default function AdminPage() {
               </div>
             )}
           </div>
+
+          {/* Send to Dainty: extra upload option, the photo upload below is unchanged */}
+          <SendToDaintySetup />
 
           {/* Photo Dropzone */}
           <div className="rounded-xl border border-dashed border-stone-300 bg-stone-50 p-6">
